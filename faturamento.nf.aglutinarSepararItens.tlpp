@@ -15,6 +15,8 @@ Aglutinar e Separar itens da nota.
 @version P12
 @database ORACLE
 
+@history 24/10/2026, gabriel.goncalves, SMUD86 - Na separação do item de retorno com mais de um PA, a parcela passa a levar o nItemPed do PA correspondente.
+
 /*/
 User Function aglutinarSepararItens(aProd, aICMS, aICMSST, aIPI, aPIS, aPISST, aCOFINS, aCOFINSST, aISSQN, aCST,;
 									aMed, aArma, aveicProd, aDI, aAdi, aExp, aPisAlqZ, aCofAlqZ, aAnfI,;
@@ -395,6 +397,8 @@ Static Function aglutinaItens()
 	Local aPesoSeparado		:= {}	as array
 	Local nFatorSeparacao	:= 0	as numeric
 	Local nPosTotal			:= 0	as integer
+	Local cPedidoCompra		:= ""	as character
+	Local cItemPedidoCompra	:= ""	as character
 
 	// Itens a aglutinar
 	For nPosProduto := 1 To Len(aItensAglutinar)
@@ -497,8 +501,10 @@ Static Function aglutinaItens()
 					preencheArraysAglutinados(nPosRetorno)
 
 					If aPesoSeparado[1][nPosPesoSeparado][2] <> aPesoSeparado[2]
-						nPosAglutinado	:= Len(aProdAglutinado)
-						nFatorSeparacao	:= aPesoSeparado[1][nPosPesoSeparado][2] / aPesoSeparado[2]
+						nPosAglutinado		:= Len(aProdAglutinado)
+						nFatorSeparacao		:= aPesoSeparado[1][nPosPesoSeparado][2] / aPesoSeparado[2]
+						cPedidoCompra		:= aPesoSeparado[1][nPosPesoSeparado][3]
+						cItemPedidoCompra	:= aPesoSeparado[1][nPosPesoSeparado][4]
 
 						aProdAglutinado[nPosAglutinado][9]	:= nFatorSeparacao * aProdOriginal[nPosRetorno][9] //Quantidade
 						aProdAglutinado[nPosAglutinado][10]	:= nFatorSeparacao * aProdOriginal[nPosRetorno][10] //Total
@@ -562,6 +568,10 @@ Static Function aglutinaItens()
 						If nPosTotal > 0
 							aTotalItemAglutinado[nPosAglutinado][2]	:= nFatorSeparacao * aTotalItemOriginal[nPosTotal][2]
 						EndIf
+
+						If !Empty(cPedidoCompra) .And. !Empty(cItemPedidoCompra)
+							aPedComAglutinado[nPosAglutinado]	:= {cPedidoCompra, cItemPedidoCompra}
+						EndIf
 					EndIf
 				Next nPosPesoSeparado
 			EndIf
@@ -602,7 +612,7 @@ Static Function calculaPesoSeparar(cNumeroPedido)
 
 	(cAlias)->(DbGoTop())
 	While (cAlias)->(!EoF())
-		aAdd(aProdutos, {(cAlias)->D2_COD, (cAlias)->C6_ZPESO})
+		aAdd(aProdutos, {(cAlias)->D2_COD, (cAlias)->C6_ZPESO, (cAlias)->C6_NUMPCOM, (cAlias)->C6_ITEMPC})
 
 		nTotalPeso	+= (cAlias)->C6_ZPESO
 
@@ -625,6 +635,8 @@ Static Function queryCalculaPesoSeparar(cNumeroPedido)
 	cQuery += "        D2_COD "	+ CRLF
 	cQuery += "        ,MIN(C6_ITEM) C6_ITEM "	+ CRLF
 	cQuery += "        ,SUM(C6_ZPESO) C6_ZPESO "	+ CRLF
+	cQuery += "        ,MIN(C6_NUMPCOM) C6_NUMPCOM "	+ CRLF
+	cQuery += "        ,MIN(C6_ITEMPC) C6_ITEMPC "	+ CRLF
 
 	cQuery += " FROM " + CRLF
 	cQuery += "     " + RetSQLTab("SD2") + CRLF
