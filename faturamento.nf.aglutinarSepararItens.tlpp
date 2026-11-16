@@ -16,6 +16,7 @@ Aglutinar e Separar itens da nota.
 @database ORACLE
 
 @history 24/10/2026, gabriel.goncalves, SMUD86 - Na separação do item de retorno com mais de um PA, a parcela passa a levar o nItemPed do PA correspondente.
+@history 12/11/2026, gabriel.goncalves, IBS/CBS - Retorna em aRetorno[37] (array a parte, paralelo ao aProd) os IDs de tributo (D2_IDTRIB) de cada item aglutinado, para o nfesefaz somar o IBS/CBS.
 
 /*/
 User Function aglutinarSepararItens(aProd, aICMS, aICMSST, aIPI, aPIS, aPISST, aCOFINS, aCOFINSST, aISSQN, aCST,;
@@ -26,6 +27,8 @@ User Function aglutinarSepararItens(aProd, aICMS, aICMSST, aIPI, aPIS, aPISST, a
 									aICMSMono, aBenef, aCredPresum, aDeson,;
 									aTotalItem, aCSTIPI)
 
+	Local	nPosItem			:= 0	as integer
+	
 	Private aRetorno			:= {aProd, aICMS, aICMSST, aIPI, aPIS, aPISST, aCOFINS, aCOFINSST, aISSQN, aCST,;
 									aMed, aArma, aveicProd, aDI, aAdi, aExp, aPisAlqZ, aCofAlqZ, aAnfI,;
 									aComb, aCsosn, aPedCom, aICMSZFM, aFCI,;
@@ -113,6 +116,7 @@ User Function aglutinarSepararItens(aProd, aICMS, aICMSST, aIPI, aPIS, aPISST, a
 	Private aItensSeparar		:= {}	as array
 	Private aItensNaoSeparar	:= {}	as array
 	Private cPedidosAglutinar	:= ""	as character
+	Private aIdTribAglutinado	:= {}	as array
 
 	If validaExecucao()
 		preparaItens()
@@ -124,7 +128,14 @@ User Function aglutinarSepararItens(aProd, aICMS, aICMSST, aIPI, aPIS, aPISST, a
 						aAgrPisAglutinado, aAgrCofinsAglutinado, aICMUFDestAglutinado,;
 						aIPIDevolAglutinado, aItemVincAglutinado, aLoteAglutinado,;
 						aICMSMonoAglutinado, aBenefAglutinado, aCredPresumAglutinado, aDesonAglutinado,;
-						aTotalItemAglutinado, aCSTIPIAglutinado}
+						aTotalItemAglutinado, aCSTIPIAglutinado,;
+						aIdTribAglutinado}
+	Else
+		For nPosItem := 1 To Len(aProd)
+			aAdd(aIdTribAglutinado, {})
+		Next nPosItem
+
+		aAdd(aRetorno, aIdTribAglutinado)
 	EndIf
 Return aRetorno
 
@@ -428,6 +439,7 @@ Static Function aglutinaItens()
 					aProdAglutinado[nPosAglutinado][43]	+= aProdOriginal[nPosRetorno][43] //Valor FECP
 					aProdAglutinado[nPosAglutinado][54]	+= aProdOriginal[nPosRetorno][54] //Valor ICMS
 					aProdAglutinado[nPosAglutinado][55]	:= "" //Item da Nota
+					aAdd(aIdTribAglutinado[nPosAglutinado], aProdOriginal[nPosRetorno][57])
 
 					If Len(aICMSOriginal[nPosRetorno]) > 0
 						aICMSAglutinado[nPosAglutinado][5]	+= aICMSOriginal[nPosRetorno][5]
@@ -500,12 +512,16 @@ Static Function aglutinaItens()
 				For nPosPesoSeparado := 1 To Len(aPesoSeparado[1])
 					preencheArraysAglutinados(nPosRetorno)
 
-					If aPesoSeparado[1][nPosPesoSeparado][2] <> aPesoSeparado[2]
-						nPosAglutinado		:= Len(aProdAglutinado)
-						nFatorSeparacao		:= aPesoSeparado[1][nPosPesoSeparado][2] / aPesoSeparado[2]
-						cPedidoCompra		:= aPesoSeparado[1][nPosPesoSeparado][3]
-						cItemPedidoCompra	:= aPesoSeparado[1][nPosPesoSeparado][4]
+					nPosAglutinado		:= Len(aProdAglutinado)
+					nFatorSeparacao		:= aPesoSeparado[1][nPosPesoSeparado][2] / aPesoSeparado[2]
+					cPedidoCompra		:= aPesoSeparado[1][nPosPesoSeparado][3]
+					cItemPedidoCompra	:= aPesoSeparado[1][nPosPesoSeparado][4]
 
+					If !Empty(cPedidoCompra) .And. !Empty(cItemPedidoCompra)
+						aPedComAglutinado[nPosAglutinado]	:= {cPedidoCompra, cItemPedidoCompra}
+					EndIf
+
+					If aPesoSeparado[1][nPosPesoSeparado][2] <> aPesoSeparado[2]
 						aProdAglutinado[nPosAglutinado][9]	:= nFatorSeparacao * aProdOriginal[nPosRetorno][9] //Quantidade
 						aProdAglutinado[nPosAglutinado][10]	:= nFatorSeparacao * aProdOriginal[nPosRetorno][10] //Total
 						aProdAglutinado[nPosAglutinado][12]	:= nFatorSeparacao * aProdOriginal[nPosRetorno][12] //Quantidade 2ª UM
@@ -567,10 +583,6 @@ Static Function aglutinaItens()
 
 						If nPosTotal > 0
 							aTotalItemAglutinado[nPosAglutinado][2]	:= nFatorSeparacao * aTotalItemOriginal[nPosTotal][2]
-						EndIf
-
-						If !Empty(cPedidoCompra) .And. !Empty(cItemPedidoCompra)
-							aPedComAglutinado[nPosAglutinado]	:= {cPedidoCompra, cItemPedidoCompra}
 						EndIf
 					EndIf
 				Next nPosPesoSeparado
@@ -671,6 +683,7 @@ Static Function preencheArraysAglutinados(nPosOriginal)
 	Local nPosTotal	:= 0	as integer
 
 	aAdd(aProdAglutinado,		aClone(aProdOriginal[nPosOriginal]))
+	aAdd(aIdTribAglutinado,		{aProdOriginal[nPosOriginal][57]})
 	aAdd(aICMSAglutinado,		aClone(aICMSOriginal[nPosOriginal]))
 	aAdd(aICMSSTAglutinado,		aClone(aICMSSTOriginal[nPosOriginal]))
 	aAdd(aIPIAglutinado,		aClone(aIPIOriginal[nPosOriginal]))

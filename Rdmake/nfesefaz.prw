@@ -554,6 +554,10 @@ User Function XmlNfeSef(cTipo,cSerie,cNota,cClieFor,cLoja,cNotaOri,cSerieOri)
 	Local lIssSim		:= .F.
 	Local lCpGove		:= .F.
 
+	//DSM Inicio
+	Local aIdTribAglut	:= {}
+	//DSM Fim
+
 	//Declaração de Arrays
 	Private aUF     	:= {}
 	Private aCSTIPI 	:= {}
@@ -7087,6 +7091,7 @@ User Function XmlNfeSef(cTipo,cSerie,cNota,cClieFor,cLoja,cNotaOri,cSerieOri)
 					aDeson		:= aParam[34]
 					aTotalItem	:= aParam[35]
 					aCSTIPI		:= aParam[36]
+					aIdTribAglut:= aParam[37]
 				EndIf
 
 				// Altera a natureza da nota
@@ -7192,7 +7197,8 @@ User Function XmlNfeSef(cTipo,cSerie,cNota,cClieFor,cLoja,cNotaOri,cSerieOri)
 				lIcmDevol		,@nVicmsDeson	,@nVIcmDif		,cMunPres	,aAgrPis[nX]	,aAgrCofins[nX]	,nIcmsDif		,aICMUFDest[nX]	,@nvFCPUFDest	,@nvICMSUFDest	,;
 				@nvICMSUFRemet	,cAmbiente 		,aIPIDevol[nX]	,@nvBCUFDest,aItemVinc[nX]	,@npFCPUFDest	,@npICMSUFDest	,@npICMSInter	,@npICMSIntP	,aLote[nX]		,;
 				@cMensDifal		,@aTotICMSST 	,len(aProd)		,nX			,@nValDifer		,cIndPres		,lExpCDL		,@aMonof02		,@aMonof15		,@lMonof53		,;
-				@lMonof61		,aICMSMono[nX]	,aBenef[nX]		,aCredPresum[nX]            ,aDeson[nX]		,aEntrega		, nTotalItem	,cNFe			,oNfTciIntg)
+				@lMonof61		,aICMSMono[nX]	,aBenef[nX]		,aCredPresum[nX]            ,aDeson[nX]		,aEntrega		, nTotalItem	,cNFe			,oNfTciIntg		,;
+				aIdTribAglut[nX]) //DSM
 		Next nX
 
 		DestroyTCI(@oNfTciIntg)
@@ -8051,7 +8057,8 @@ Static Function NfeItem(aProd		, aICMS			, aICMSST	, aIPI			, aPIS	   		, aPISST
 		lIcmDevol	, nVicmsDeson	, nVIcmDif	, cMunPres		, aAgrPis  		, aAgrCofins , nIcmsDif		, aICMUFDest	, nvFCPUFDest	, nvICMSUFDest	,;
 		nvICMSUFRemet, cAmbiente	, aIPIDevol	, nvBCUFDest	, aItemVinc		, npFCPUFDest, npICMSUFDest	, npICMSInter	, npICMSIntP	, aLote			,;
 		cMensDifal	, aTotICMSST	, nTotProd	, nItProd		, nValDifer		, cIndPres	 , lExpCDL		, aMonof02		, aMonof15		, lMonof53		,;
-		lMonof61	, aICMSMono 	, aBenef	, aCredPresum	,lDeduzDeson	, aEntrega	 , nTotalItem	, cNFe			, oNfTciIntg )
+		lMonof61	, aICMSMono 	, aBenef	, aCredPresum	,lDeduzDeson	, aEntrega	 , nTotalItem	, cNFe			, oNfTciIntg	,;
+		aIdsAglut ) //DSM
 
 	Local cString 		:= ""
 	Local cMVCODREG		:= AllTrim(SuperGetMV("MV_CODREG", ," "))
@@ -8125,6 +8132,12 @@ Static Function NfeItem(aProd		, aICMS			, aICMSST	, aIPI			, aPIS	   		, aPISST
 	Local cDocItemId	:= ''
 	Local oItensReforma := JsonObject():new() 
 	Local cTpOpeGov		:= ''
+
+	//DSM Inicio
+	Local aXmlIsAglut	:= {}
+	Local aXmlIbsAglut	:= {}
+	Local nIdAglut		:= 0
+	//DSM Fim
 
 	DEFAULT aICMS    		:= {}
 	DEFAULT aICMSST  		:= {}
@@ -9733,12 +9746,30 @@ Static Function NfeItem(aProd		, aICMS			, aICMSST	, aIPI			, aPIS	   		, aPISST
 	EndIf
 
 	If !Empty(cDocItemId) .AND. oXmlRefTri != NIL
-		// Imposto Seletivo
-		cString += oXmlRefTri:GetXmlIs(cDocItemId, oNfTciIntg)
+		//DSM Inicio
+		If ValType(aIdsAglut) == "A" .And. Len(aIdsAglut) > 1
+			setOtherInfo(@oItensReforma,"aNota",aNota)
+			aXmlIsAglut  := {}
+			aXmlIbsAglut := {}
 
-		//Imposto sobre bens e serviço e/ou contributos sobre bens e serviços
-		setOtherInfo(@oItensReforma,"aNota",aNota)
-		cString += oXmlRefTri:GetXmlIbsCbs( cDocItemId /*cDocumentItemId*/, oNfTciIntg /*oNfTciIntg*/, nil/*oItensReforma*/, oItensReforma /*oItensRefNfe*/ ) // getXmlIBSCBS(cDocumentItemId, oNfTciIntg, oItensReforma, oItensRefNfe )
+			For nIdAglut := 1 To Len(aIdsAglut)
+				If !Empty(aIdsAglut[nIdAglut])
+					aAdd(aXmlIsAglut,  oXmlRefTri:GetXmlIs(aIdsAglut[nIdAglut], oNfTciIntg))
+					aAdd(aXmlIbsAglut, oXmlRefTri:GetXmlIbsCbs(aIdsAglut[nIdAglut], oNfTciIntg, nil, oItensReforma))
+				EndIf
+			Next nIdAglut
+
+			cString += DsmSomaXml(aXmlIsAglut,  "IS",     aProd[2])
+			cString += DsmSomaXml(aXmlIbsAglut, "IBSCBS", aProd[2])
+		Else
+			// Imposto Seletivo
+			cString += oXmlRefTri:GetXmlIs(cDocItemId, oNfTciIntg)
+
+			//Imposto sobre bens e serviço e/ou contributos sobre bens e serviços
+			setOtherInfo(@oItensReforma,"aNota",aNota)
+			cString += oXmlRefTri:GetXmlIbsCbs( cDocItemId /*cDocumentItemId*/, oNfTciIntg /*oNfTciIntg*/, nil/*oItensReforma*/, oItensReforma /*oItensRefNfe*/ ) // getXmlIBSCBS(cDocumentItemId, oNfTciIntg, oItensReforma, oItensRefNfe )
+		EndIf
+		//DSM Fim
 	EndIf
 
 	If lMvPisCofD  .And. aDest[9] == 'PR'  // Lei Est. PR 17.127/12 informar todos os impostos na Danfe
@@ -14775,3 +14806,157 @@ Static Function GetRegRTC(oDadosIdNf,cIdTrib)
 		endif
 	next
 return cCodRegra
+
+//DSM Inicio
+/*/{Protheus.doc} DsmSomaXml
+Recebe o XML de IS ou IBS/CBS gerado para cada ID de tributo (D2_IDTRIB) que compoe
+um item aglutinado e devolve um unico XML, com a estrutura do primeiro e os valores
+(tags v*, q* e base) somados. Percentuais, CST e cClassTrib sao mantidos do primeiro.
+Se as estruturas divergirem (CST/cClassTrib/grupos diferentes), devolve o primeiro e loga.
+@type Static Function
+@author DSM
+@since 12/11/2026
+@param aXmls, array, XMLs gerados por ID de tributo
+@param cGrupo, character, Nome do grupo (log)
+@param cProduto, character, Codigo do produto (log)
+@return character, XML somado
+/*/
+Static Function DsmSomaXml(aXmls, cGrupo, cProduto)
+	Local cBase		:= ""
+	Local aBase		:= {}
+	Local aOutro	:= {}
+	Local aSoma		:= {}
+	Local nX		:= 0
+	Local nY		:= 0
+	Local lLog		:= GetNewPar("ZZ_LOGIBSA", .F.)
+
+	Default cGrupo		:= ""
+	Default cProduto	:= ""
+
+	For nX := 1 To Len(aXmls)
+		If lLog
+			ConOut("[DSM IBS/CBS aglut] " + cGrupo + " prod " + AllTrim(cProduto) + " ID " + cValToChar(nX) + ": " + aXmls[nX])
+		EndIf
+		If Empty(cBase) .And. !Empty(aXmls[nX])
+			cBase := aXmls[nX]
+		EndIf
+	Next nX
+
+	If Empty(cBase)
+		Return ""
+	EndIf
+
+	aBase := DsmTagsFolha(cBase)
+	aSoma := Array(Len(aBase))
+	For nY := 1 To Len(aBase)
+		aSoma[nY] := 0
+	Next nY
+
+	For nX := 1 To Len(aXmls)
+		If Empty(aXmls[nX])
+			Loop
+		EndIf
+
+		aOutro := DsmTagsFolha(aXmls[nX])
+		If Len(aOutro) <> Len(aBase)
+			ConOut("[DSM IBS/CBS aglut] Estrutura divergente no " + cGrupo + " do produto " + AllTrim(cProduto) + ". Mantido o XML da primeira linha.")
+			Return cBase
+		EndIf
+
+		For nY := 1 To Len(aBase)
+			If aOutro[nY][1] <> aBase[nY][1] .Or. ( !DsmSomaTag(aBase[nY][1], aBase[nY][2]) .And. AllTrim(aOutro[nY][2]) <> AllTrim(aBase[nY][2]) )
+				ConOut("[DSM IBS/CBS aglut] Tag " + aBase[nY][1] + " divergente no " + cGrupo + " do produto " + AllTrim(cProduto) + ". Mantido o XML da primeira linha.")
+				Return cBase
+			EndIf
+			If DsmSomaTag(aBase[nY][1], aBase[nY][2])
+				aSoma[nY] += Val(aOutro[nY][2])
+			EndIf
+		Next nY
+	Next nX
+
+	//Substitui do fim para o inicio para nao deslocar as posicoes
+	For nY := Len(aBase) To 1 Step -1
+		If DsmSomaTag(aBase[nY][1], aBase[nY][2])
+			cBase := Stuff(cBase, aBase[nY][3], aBase[nY][4], DsmFmtVal(aSoma[nY], aBase[nY][2]))
+		EndIf
+	Next nY
+Return cBase
+
+/*/{Protheus.doc} DsmTagsFolha
+Lista as tags folha (<tag>valor</tag>, sem filhos) de um XML.
+@return array, {cTag, cValor, nPosValor, nLenValor}
+/*/
+Static Function DsmTagsFolha(cXml)
+	Local aRet		:= {}
+	Local nPos		:= 1
+	Local nIni		:= 0
+	Local nFimTag	:= 0
+	Local nFech		:= 0
+	Local cTag		:= ""
+	Local cVal		:= ""
+
+	While (nIni := At("<", cXml, nPos)) > 0
+		nFimTag := At(">", cXml, nIni)
+		If nFimTag == 0
+			Exit
+		EndIf
+
+		cTag := SubStr(cXml, nIni + 1, nFimTag - nIni - 1)
+		If Empty(cTag) .Or. Left(cTag, 1) $ "/?!" .Or. " " $ cTag .Or. Right(cTag, 1) == "/"
+			nPos := nFimTag + 1
+			Loop
+		EndIf
+
+		nFech := At("</" + cTag + ">", cXml, nFimTag)
+		If nFech > 0
+			cVal := SubStr(cXml, nFimTag + 1, nFech - nFimTag - 1)
+			If !("<" $ cVal)
+				aAdd(aRet, {cTag, cVal, nFimTag + 1, Len(cVal)})
+				nPos := nFech + Len(cTag) + 3
+				Loop
+			EndIf
+		EndIf
+		nPos := nFimTag + 1
+	EndDo
+Return aRet
+
+/*/{Protheus.doc} DsmSomaTag
+Indica se a tag e de valor (soma) - vBC, vIBSUF, vIBSMun, vIBS, vCBS, vDif, vDevTrib,
+vCredPres, qBCMono, valor, vlTrib, base... Percentuais (p*), CST e codigos nao somam.
+/*/
+Static Function DsmSomaTag(cTag, cVal)
+	Local lRet	:= .F.
+	Local cNum	:= AllTrim(cVal)
+	Local nX	:= 0
+
+	If Empty(cNum) .Or. Lower(cTag) == "versao"
+		Return .F.
+	EndIf
+
+	For nX := 1 To Len(cNum)
+		If !(SubStr(cNum, nX, 1) $ "0123456789.-")
+			Return .F.
+		EndIf
+	Next nX
+
+	lRet := Left(cTag, 1) $ "vq" .Or. Lower(cTag) == "base"
+Return lRet
+
+/*/{Protheus.doc} DsmFmtVal
+Formata o valor somado com a mesma quantidade de decimais do original (minimo 2 se o original era inteiro e a soma nao e zero).
+/*/
+Static Function DsmFmtVal(nValor, cOriginal)
+	Local nDec	:= 0
+	Local cOrig	:= AllTrim(cOriginal)
+
+	If "." $ cOrig
+		nDec := Len(cOrig) - At(".", cOrig)
+	ElseIf nValor <> 0
+		nDec := 2
+	EndIf
+
+	If nValor == 0 .And. !("." $ cOrig)
+		Return cOrig
+	EndIf
+Return AllTrim(Str(Round(nValor, nDec), 20, nDec))
+//DSM Fim
