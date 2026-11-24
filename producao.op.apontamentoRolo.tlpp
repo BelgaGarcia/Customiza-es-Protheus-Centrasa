@@ -1022,9 +1022,9 @@ Return
 */
 Static Function baixarEmpenho()
 	Local cTMdaBaixa := GetNewPar("ZZ_TMBAIXA", "") as character
-	Local lSequencia := .T.                         as logical
-	Local nSeqSD3    := 1                           as integer
-	Local cSeqOP     := ""                          as character
+	//Local lSequencia := .T.                         as logical
+	//Local nSeqSD3    := 1                           as integer
+	//Local cSeqOP     := ""                          as character
 	Local cQuery     := ""                          as character
 	Local cSD4Alias  := ""                          as character
 	Local aCabecSD3  := {}                          as array
@@ -1032,8 +1032,9 @@ Static Function baixarEmpenho()
 	Local aItensSD3  := {}                          as array
 	Local aArea      := getArea()                   as array
 	Local nQtdBaixa	 := 0							as integer
+	Local cDocSD3		:= ""	as character
 
-	Do While lSequencia
+	/*Do While lSequencia
 		cQuery := ""
 		cQuery += " SELECT *  " + CRLF
 		cQuery += " FROM " + RetSqlName("SD3") + " D3 " + CRLF
@@ -1055,7 +1056,7 @@ Static Function baixarEmpenho()
 		DbCloseArea()
 	EndDo
 
-	cSeqOP := StrZero(nSeqSD3,3)
+	cSeqOP := StrZero(nSeqSD3,3)*/
 
 	cQuery := "SELECT * FROM "+RetSQLTab("SD4") + CRLF
 	Cquery += " WHERE 1=1 " + CRLF
@@ -1077,7 +1078,10 @@ Static Function baixarEmpenho()
 				nQtdBaixa := (cAlias)->Z4_QTDPECA
 			EndIf
 
-			aCabecSD3 :={{"D3_DOC" , Substr((cAliasTela)->TMP_ORDEM,1,6)+cSeqOP , NIL},;
+			cDocSD3	:= GetSxeNum("SD3","D3_DOC")
+			ConfirmSX8()
+
+			aCabecSD3 :={{"D3_DOC" , cDocSD3 /*Substr((cAliasTela)->TMP_ORDEM,1,6)+cSeqOP*/ , NIL},;
 				{"D3_TM"     , cTMdaBaixa, NIL},;
 				{"D3_EMISSAO", dDataBase , NIL}}
 			// {"D3_CC"     , SB1->B1_CC, NIL},;

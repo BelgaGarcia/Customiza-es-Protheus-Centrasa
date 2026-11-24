@@ -7098,9 +7098,12 @@ User Function XmlNfeSef(cTipo,cSerie,cNota,cClieFor,cLoja,cNotaOri,cSerieOri)
 				If FindFunction("faturamento.nf.u_alteraNatureza")
 					cNatOper	:= faturamento.nf.u_alteraNatureza(cNatOper)
 				EndIf
+			Else
+				For nPosItem := 1 To Len(aProd)
+					aAdd(aIdTribAglut, {})
+				Next nPosItem
 			EndIf
 			//DSM Fim
-			
 
 			aParam := {aProd,cMensCli,cMensFis,aDest,aNota,aInfoItem,aDupl,aTransp,aEntrega,aRetirada,aVeiculo,aReboque,aNfVincRur,aEspVol,aNfVinc,aDetPag,aObsCont,aProcRef,aMed,aLote}
 

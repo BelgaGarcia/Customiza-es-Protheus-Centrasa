@@ -1334,9 +1334,9 @@ Return lContinua
 */
 Static Function baixarEmpenho()
 	Local cTMdaBaixa  := GetNewPar("ZZ_TMBAIXA", "") as character
-	Local lSequencia  := .T.                         as logical
-	Local nSeqSD3     := 1                           as integer
-	Local cSeqOP      := ""                          as character
+	//Local lSequencia  := .T.                         as logical
+	//Local nSeqSD3     := 1                           as integer
+	//Local cSeqOP      := ""                          as character
 	Local cQuery      := ""                          as character
 	Local cSD4Alias   := ""                          as character
 	Local aCabecSD3   := {}                          as array
@@ -1347,6 +1347,7 @@ Static Function baixarEmpenho()
 	Local cGrupoChapa := SuperGetMV("ZV_GRPCHAP",.F.," ")
 	local cGrupoprod  := posicione("SB1",1,xfilial("SB1")+(cAliasTela)->C2_PRODUTO,"B1_GRUPO")
 	Local cLoteBaixa	:= ""	as character
+	Local cDocSD3		:= ""	as character
 
 	cGrupoprod:=alltrim(cGrupoprod) + SB1->B1_ZSUBGRU
 	If  Empty((cAlias)->Z3_LOTEEMP) .and. !cGrupoprod$cGrupoChapa
@@ -1355,7 +1356,7 @@ Static Function baixarEmpenho()
 		Return lContinua
 	EndIf
 
-	Do While lSequencia
+	/*Do While lSequencia
 		cQuery := ""
 		cQuery += " SELECT *  " + CRLF
 		cQuery += " FROM " + RetSqlName("SD3") + " D3 " + CRLF
@@ -1377,7 +1378,7 @@ Static Function baixarEmpenho()
 		DbCloseArea()
 	EndDo
 
-	cSeqOP := StrZero(nSeqSD3,3)
+	cSeqOP := StrZero(nSeqSD3,3)*/
 
 	cQuery := "SELECT * FROM "+RetSQLTab("SD4") + CRLF
 	Cquery += " WHERE 1=1 " + CRLF
@@ -1414,7 +1415,10 @@ Static Function baixarEmpenho()
 
 			cLoteBaixa	:= IIF(Empty(SZ3->Z3_LOTEEMP), (cAliasTela)->C5_ZLOTCTL, SZ3->Z3_LOTEEMP)
 
-			aCabecSD3 :={{"D3_DOC"		, Substr((cAliasTela)->TMP_ORDEM,1,6)+cSeqOP	, NIL},;
+			cDocSD3	:= GetSxeNum("SD3","D3_DOC")
+			ConfirmSX8()
+
+			aCabecSD3 :={{"D3_DOC"		, cDocSD3 /*Substr((cAliasTela)->TMP_ORDEM,1,6)+cSeqOP*/	, NIL},;
 						{"D3_TM"		, cTMdaBaixa	, NIL},;
 						{"D3_EMISSAO"	, dDataBase	, NIL}}
 			// {"D3_CC"     , SB1->B1_CC, NIL},;
