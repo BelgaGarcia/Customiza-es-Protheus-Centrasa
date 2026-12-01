@@ -172,7 +172,7 @@ Static Function getAutoItens()
 		aAdd( aRecord, { "C6_TES"		, cCodidoTes               	, NIL})
 		aAdd( aRecord, { "C6_LOCAL"     , cArmazem     				, NIL})
 
-		If !Empty(cLoteAjuste)
+		If !Empty(cLoteAjuste) .And. Empty(cIdPoder3)
 			aAdd( aRecord, { "C6_LOTECTL"	, cLoteAjuste              	, NIL})
 			aAdd( aRecord, { "C6_DTVALID"	, dValidadeLote            	, NIL})
 		Endif

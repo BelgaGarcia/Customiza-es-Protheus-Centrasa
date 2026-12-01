@@ -21,6 +21,7 @@ Importar arquivo CSV para gerar pedido de venda e abertura de OP
 @history 09/04/2025, gabriel.goncalves, Ajuste na validação do lote e saldo para contemplar o cenário de um nova entrada.
 @history 18/06/2025, gabriel.goncalves, Ajuste para alterar a quantidade da OP Filha nos ajuste de quantidade por peso.
 @history 24/11/2025, elcilei.lopes, Ajustado programa retorno OPER, trocado TES fixa por parametro.
+@history 24/10/2026, gabriel.goncalves, SMUD86 - Linha de produção passa a ser gravada no campo C6_ZLINPRO e não mais no C6_PEDCLI, evitando o preenchimento da tag xPed no XML.
 
 @obs
 CSV teste:
@@ -1209,7 +1210,7 @@ Static Function getAutoCab(cOpcao)
 		aadd(aAutoCab, {"C2_PRIOR"  , "500"                                            , NIL})
 		aadd(aAutoCab, {"C2_DATPRI" , DDATABASE                                        , NIL})
 		aadd(aAutoCab, {"C2_DATPRF" , SC6->C6_ENTREG                                   , NIL})
-		aadd(aAutoCab, {"C2_LINHA"  , SC6->C6_PEDCLI                                   , NIL})
+		aadd(aAutoCab, {"C2_LINHA"  , SC6->C6_ZLINPRO                                  , NIL})
 		aadd(aAutoCab, {"C2_ZOBS"   , SC6->C6_ZOBS                                     , NIL})
 		aadd(aAutoCab, {'C2_REVISAO', cRevisao                                         , Nil})
 		// aadd(aAutoCab, {"C2_REV" , cC2_REVI 		 , NIL})
@@ -1261,7 +1262,7 @@ Static Function getAutoItens(cOpcao)
 		aadd(aRecord, {"C6_ENTREG" , (cAliasItem)->C6_ENTREG , NIL})
 		aadd(aRecord, {"C6_NUMPCOM", (cAliasItem)->C6_NUMPCOM, NIL})
 		aadd(aRecord, {"C6_ITEMPC" , (cAliasItem)->C6_ITEMPC , NIL})
-		aadd(aRecord, {"C6_PEDCLI" , (cAliasItem)->C2_LINHA  , NIL})
+		aadd(aRecord, {"C6_ZLINPRO", (cAliasItem)->C2_LINHA  , NIL})
 		aadd(aRecord, {"C6_ZOBS"   , (cAliasItem)->C5_ZOBS   , NIL})
 		aadd(aRecord, {"C6_ZENTREG"   , (cAliasItem)->C6_ZENTREG   , NIL})
 

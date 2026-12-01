@@ -15,6 +15,9 @@ User Function RelPc01()
 	Local nx
 	Local cArquivo          := ""
 	Local nPosObs			:= 0
+	Local nQtdPag			:= 0
+	Local nImp				:= 0
+	Local nLimPag			:= 800
 
 	Private cAlias          := GetNextAlias()
 	Private cCRLF           := CRLF
@@ -239,29 +242,39 @@ User Function RelPc01()
 	TRB->(DbGoTop())
 	While TRB->(!Eof())
 		If !Empty(TRB->A2_OK)
-			If nLin >= 800
-				Cabecalho()
-
-				oPrinter:Fillrect({nLin, 000, nLin+25, nColFim}, oBrush1, "-2")
-				nLin += 14
-				nDescr := Len('OBSERVAÇÕES DO PLANO DE CORTE')
-				oPrinter:Say(nLin, (nColFim/2)-100, 'OBSERVAÇÕES DO PLANO DE CORTE', oFont09n:oFont,,CLR_WHITE)
-				nLin += 11
-			EndIf
-
 			aObsPed	:= {}
 			Q_MemoArray(TRB->C6_ZOBS, @aObsPed, 110)
 
+			// Garante espaço para o título do item e ao menos uma linha de observação
+			If nLin + 32 > nLimPag
+				QuebraObs(oBrush1)
+			EndIf
+
+			// O box é desenhado antes do texto, apenas com as linhas que cabem na página atual
+			nQtdPag := Min(Len(aObsPed), Int((nLimPag - nLin - 16) / 16))
+			nImp    := 0
+
 			nCont++
-			oPrinter:Box(nLin,000,nLin+30+(Len(aObsPed)*16),nColFim)
+			oPrinter:Box(nLin,000,nLin+30+(nQtdPag*16),nColFim)
 			oPrinter:Say(nLin+10, 5, AllTrim(Str(nCont))+'º - '+AllTrim(TRB->C6_ZENTREG), oFont08n:oFont,,)
 			nLin += 16
 
 			For nPosObs := 1 To Len(aObsPed)
+				// Página cheia: continua as observações do item na próxima página
+				If nImp >= nQtdPag
+					QuebraObs(oBrush1)
+					nQtdPag := Min(Len(aObsPed) - nPosObs + 1, Int((nLimPag - nLin - 16) / 16))
+					nImp    := 0
+
+					oPrinter:Box(nLin,000,nLin+30+(nQtdPag*16),nColFim)
+					oPrinter:Say(nLin+10, 5, AllTrim(Str(nCont))+'º - '+AllTrim(TRB->C6_ZENTREG)+' (continuação)', oFont08n:oFont,,)
+					nLin += 16
+				EndIf
+
 				oPrinter:Say(nLin+10, 5, AllTrim(aObsPed[nPosObs]), oFont08n:oFont,,)
 				nLin += 16
+				nImp++
 			Next nPosObs
-			
 		EndIf
 		TRB->(DbSkip())
 	End
@@ -303,6 +316,18 @@ Static Function Cabecalho(lFim, lIni)
 
 	nLin := 60
 Return nLin
+
+/*
+	Função para quebra de página na seção de observações
+*/
+Static Function QuebraObs(oBrush1)
+	Cabecalho()
+
+	oPrinter:Fillrect({nLin, 000, nLin+25, nColFim}, oBrush1, "-2")
+	nLin += 14
+	oPrinter:Say(nLin, (nColFim/2)-100, 'OBSERVAÇÕES DO PLANO DE CORTE', oFont09n:oFont,,CLR_WHITE)
+	nLin += 11
+Return()
 
 /*/{Protheus.doc} GeraGrid
 Função para criação do grid do relatório

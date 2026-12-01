@@ -162,9 +162,9 @@ Static Function confirmarProcesso()
 
 	Begin Transaction
 
-		If !gerarItensEstoque()
+		/*If !gerarItensEstoque()
 			lGeradoSucesso := .F.
-		Endif
+		Endif*/
 
 		If ( lGeradoSucesso == .T.) .And. ( !gerarTransferenciaSaldos())
 			lGeradoSucesso := .F.
@@ -357,7 +357,7 @@ Static Function gerarItensEstoque()
 	lAutoErrNoFile	:= .T.
 	nLinha			:= oBrwSucata:NAT
 
-	If !dbseek(FWxFilial("SB9")+cCodigoSucata+aDadosSucata[nLinha,POS_LOCAL])
+	If !dbseek(FWxFilial("SB9")+AvKey(cCodigoSucata,"B9_COD")+aDadosSucata[nLinha,POS_LOCAL])
 
 		aAdd(aAutoCab,{"B9_FILIAL"	, xFilial("SB9") 					,Nil})
 		aAdd(aAutoCab,{"B9_COD"	 	, cCodigoSucata	       				,Nil})

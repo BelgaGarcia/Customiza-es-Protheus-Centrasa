@@ -1,3 +1,4 @@
+#include "tlpp-core.th"
 #include "totvs.ch"
 #Include "protheus.ch"
 
@@ -26,12 +27,13 @@ User Function Validainspecao(cNumInspecao)
 
 	Default cNumInspecao 	:= ""
 
+	// Validacao desligada pelas rotinas de nota gerencial: sai antes de criar o IndRegua no SD1
+	If Type("lValidaLotFor") == "L"
+		Return .T.
+	Endif
+
 	aAreaSD1 := SD1->(getArea())
 	aAreaSF1 := SF1->(getArea())
-
-	If Type("lValidaLotFor") == "L"
-		lValida := .F.
-	Endif
 
 	dbSelectArea("SF1")
 	SF1->(dbSetOrder(1))
@@ -42,20 +44,19 @@ User Function Validainspecao(cNumInspecao)
 	DbSelectArea(cTabela)
 
 	If !Empty(cNumInspecao)
-
 		IndRegua(cTabela, cIndTmp, cCampos)
 		(cTabela)->(IndexKey())
 		If ( (cTabela)->(dbSeek(Alltrim(cNumInspecao)))) .And. ( lValida == .T.)
 			If ( SF1->(dbSeek(FwxFilial("SF1")+(cTabela)->D1_DOC+(cTabela)->D1_SERIE+(cTabela)->D1_FORNECE+(cTabela)->D1_LOJA)) ) .And. ( Alltrim(SF1->F1_ESPECIE) == "GER" )
-				cMsg 		:= "Já exsite uma nota gerencial com numero da inspeção informado."
-				cSolucao	:= "Favor usar a opção : "+CRLF+"Outras Ações->Copiar Nf Gerencial"
-				FWAlertHelp(cMsg, cSolucao)
 				lRet := .F.
+
+				cMsg 		:= "Já exsite uma nota gerencial com numero da inspeção informado."
+				cSolucao	:= "Favor usar a opção : "+CRLF+"Outras Ações->Copia NF Gerencial->Conversao Gerencial x Fiscal"
+				FWAlertHelp(cMsg, cSolucao)
 			Endif
 		Endif
 	Endif
 
 	RestArea(aAreaSD1)
 	RestArea(aAreaSF1)
-
 Return lRet

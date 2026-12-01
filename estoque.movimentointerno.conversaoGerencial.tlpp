@@ -1,0 +1,452 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "protheus.ch"
+
+#define POS_RECNO		1
+#define POS_ARMAZEM		2
+#define POS_ENDERECO	3
+#define POS_QUANTIDADE	4
+
+namespace estoque.movimentointerno
+
+/*/ {Protheus.doc} baixaItemGerencial
+
+Baixa do saldo gerencial (Z*) dos itens selecionados na Conversão Gerencial x Fiscal.
+Gera movimento interno de saída (MATA241) e atualiza D1_QTDEDEV do item gerencial.
+
+Não abre transação: deve ser chamada dentro da transação do chamador,
+que fará o DisarmTransaction em caso de retorno falso.
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+
+@param aItens, array, Itens a baixar: {nRecnoSD1Gerencial, cArmazem, cEndereco, nQuantidade}
+@param cObservacao, character, Observação gravada no D3_OBS
+@param cDocumento, character, (referência) Documento SD3 gerado
+@param cErro, character, (referência) Mensagem de erro
+@return logical, Sucesso na baixa
+/*/
+User Function baixaItemGerencial(aItens, cObservacao, cDocumento, cErro)
+	Local lRet				:= .T.	as logical
+	Local aAreaSD1			:= {}	as array
+	Local aMovimento		:= {}	as array
+	Local cTm				:= ""	as character
+	Local nRecord			:= 0	as numeric
+	Local nSaldo			:= 0	as numeric
+
+	Default aItens		:= {}
+	Default cObservacao	:= ""
+	Default cDocumento	:= ""
+	Default cErro		:= ""
+
+	aAreaSD1	:= SD1->(getArea())
+	cTm			:= GetNewPar("ZZ_TMNFGER","502")
+
+	dbSelectArea("SD1")
+
+	For nRecord := 1 To Len(aItens)
+		SD1->(dbGoto(aItens[nRecord,POS_RECNO]))
+
+		// Trava o item gerencial ate o fim da transacao e revalida o saldo (concorrencia)
+		If SD1->(Eof()) .Or. !SD1->(RecLock("SD1",.F.))
+			cErro := "Não foi possível bloquear o item gerencial (RECNO "+cValToChar(aItens[nRecord,POS_RECNO])+")."
+			lRet := .F.
+			Exit
+		Endif
+
+		nSaldo := SD1->D1_QUANT - SD1->D1_QTDEDEV
+		If ( aItens[nRecord,POS_QUANTIDADE] > nSaldo )
+			cErro := "Saldo gerencial insuficiente."+CRLF
+			cErro += "NF Gerencial: "+Alltrim(SD1->D1_DOC)+"/"+Alltrim(SD1->D1_SERIE)+" Item: "+SD1->D1_ITEM+CRLF
+			cErro += "Lote: "+Alltrim(SD1->D1_LOTECTL)+" Saldo: "+cValToChar(nSaldo)
+			lRet := .F.
+			Exit
+		Endif
+
+		aAdd(aMovimento,{SD1->D1_COD, aItens[nRecord,POS_QUANTIDADE], aItens[nRecord,POS_ARMAZEM],;
+			aItens[nRecord,POS_ENDERECO], SD1->D1_LOTECTL, SD1->D1_DTVALID})
+	Next
+
+	If ( lRet == .T. )
+		lRet := executaMovimento(cTm, cObservacao, aMovimento, @cDocumento, @cErro)
+	Endif
+
+	If ( lRet == .T. )
+		For nRecord := 1 To Len(aItens)
+			SD1->(dbGoto(aItens[nRecord,POS_RECNO]))
+			RecLock("SD1",.F.)
+			SD1->D1_QTDEDEV := SD1->D1_QTDEDEV + aItens[nRecord,POS_QUANTIDADE]
+			SD1->(MsUnlock())
+		Next
+	Endif
+
+	RestArea(aAreaSD1)
+Return lRet
+
+/*/ {Protheus.doc} estornaItemGerencial
+
+Estorno do saldo gerencial na exclusão de pré-nota/NF originada de saldo gerencial (Z*).
+Gera movimento interno de entrada (MATA241) no armazém/endereço gerencial de origem com
+produto, lote e quantidade atuais do item fiscal, e subtrai D1_QTDEDEV do item gerencial.
+
+Trata o vínculo novo (D1_ZNFGER... por item) e o legado ("Copia NF Gerencial",
+F1_ZNFGER no cabeçalho, baixado na classificação).
+
+Item fiscal (SD1) deve estar posicionado. Usado na linha excluída na alteração da pré-nota.
+Não abre transação.
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+
+@param cErro, character, (referência) Mensagem de erro
+@return logical, Sucesso no estorno (.T. também quando o item não tem origem gerencial)
+/*/
+User Function estornaItemGerencial(cErro)
+
+	Default cErro := ""
+
+Return estornaItens({SD1->(Recno())}, @cErro)
+
+/*/ {Protheus.doc} estornaNotaGerencial
+
+Estorno do saldo gerencial de todos os itens da nota do item fiscal posicionado, em um
+único movimento interno de entrada (MATA241). Usado na exclusão da pré-nota/documento.
+Itens já estornados (D1_ZDOCES) ou sem origem gerencial são ignorados.
+Não abre transação.
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+
+@param cErro, character, (referência) Mensagem de erro
+@return logical, Sucesso no estorno
+/*/
+User Function estornaNotaGerencial(cErro)
+	Local aAreaSD1		:= {}	as array
+	Local aRecnos		:= {}	as array
+	Local cChave		:= ""	as character
+
+	Default cErro := ""
+
+	aAreaSD1	:= SD1->(getArea())
+	cChave		:= SD1->(D1_FILIAL+D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA)
+
+	SD1->(dbSetOrder(1))
+	SD1->(dbSeek(cChave))
+	While !SD1->(Eof()) .And. SD1->(D1_FILIAL+D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA) == cChave
+		aAdd(aRecnos, SD1->(Recno()))
+		SD1->(dbSkip())
+	Enddo
+
+	RestArea(aAreaSD1)
+
+Return estornaItens(aRecnos, @cErro)
+
+/*/
+	Estorna os itens fiscais informados (RECNO SD1) em um único movimento de entrada
+/*/
+Static Function estornaItens(aRecnos, cErro)
+	Local lRet				:= .T.	as logical
+	Local aAreaSD1			:= {}	as array
+	Local aAreaSF1			:= {}	as array
+	Local aOrigem			:= {}	as array
+	Local aMovimento		:= {}	as array
+	Local aPendentes		:= {}	as array
+	Local nRecord			:= 0	as numeric
+	Local cTm				:= ""	as character
+	Local cDocumento		:= ""	as character
+	Local cObservacao		:= ""	as character
+
+	aAreaSD1	:= SD1->(getArea())
+	aAreaSF1	:= SF1->(getArea())
+
+	For nRecord := 1 To Len(aRecnos)
+		SD1->(dbGoto(aRecnos[nRecord]))
+
+		// Item ja estornado nesta exclusao
+		If !Empty(SD1->D1_ZDOCES)
+			Loop
+		Endif
+
+		aOrigem := buscaOrigemGerencial(SD1->D1_QUANT, @cErro)
+		If !Empty(cErro)
+			lRet := .F.
+			Exit
+		Endif
+
+		If ( Len(aOrigem) > 0 )
+			SD1->(dbGoto(aRecnos[nRecord]))
+
+			If Empty(cObservacao)
+				cObservacao := "Est.Conv.Ger NF: "+Alltrim(SD1->D1_DOC)+"/"+Alltrim(SD1->D1_SERIE)
+			Endif
+
+			aAdd(aMovimento,{SD1->D1_COD, SD1->D1_QUANT, aOrigem[POS_ARMAZEM], aOrigem[POS_ENDERECO],;
+				SD1->D1_LOTECTL, SD1->D1_DTVALID})
+			aAdd(aPendentes,{aRecnos[nRecord], aOrigem[POS_RECNO], SD1->D1_QUANT})
+		Endif
+	Next
+
+	If ( lRet == .T. ) .And. ( Len(aPendentes) > 0 )
+
+		cTm := GetNewPar("ZZ_TMENGER","")
+		If Empty(cTm)
+			cErro	:= "Parâmetro ZZ_TMENGER (TM de entrada do estorno gerencial) não configurado."
+			lRet	:= .F.
+		Endif
+
+		If ( lRet == .T. )
+			lRet := executaMovimento(cTm, cObservacao, aMovimento, @cDocumento, @cErro)
+		Endif
+
+		If ( lRet == .T. )
+			For nRecord := 1 To Len(aPendentes)
+				SD1->(dbGoto(aPendentes[nRecord,2]))
+				RecLock("SD1",.F.)
+				SD1->D1_QTDEDEV := Max(SD1->D1_QTDEDEV - aPendentes[nRecord,3], 0)
+				SD1->(MsUnlock())
+
+				SD1->(dbGoto(aPendentes[nRecord,1]))
+				RecLock("SD1",.F.)
+				SD1->D1_ZDOCES := cDocumento
+				SD1->(MsUnlock())
+			Next
+		Endif
+	Endif
+
+	RestArea(aAreaSF1)
+	RestArea(aAreaSD1)
+
+Return lRet
+
+/*/ {Protheus.doc} validaEstornoGerencial
+
+Pré-validação da exclusão: verifica se todos os itens com origem gerencial da nota
+(SF1 posicionado) podem ter o saldo estornado, antes de o padrão iniciar a exclusão.
+Exibe a mensagem de erro quando o estorno não for possível. Chamada pelo PE MT103EXC.
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+
+@return logical, Estorno possível (permite a exclusão)
+/*/
+User Function validaEstornoGerencial()
+	Local lRet			:= .T.	as logical
+	Local lTemOrigem	:= .F.	as logical
+	Local aAreaSD1		:= {}	as array
+	Local aAreaSF1		:= {}	as array
+	Local aOrigem		:= {}	as array
+	Local cChave		:= ""	as character
+	Local cErro			:= ""	as character
+	Local nRecnoSD1		:= 0	as numeric
+
+	aAreaSD1	:= SD1->(getArea())
+	aAreaSF1	:= SF1->(getArea())
+	cChave		:= FwxFilial("SD1")+SF1->(F1_DOC+F1_SERIE+F1_FORNECE+F1_LOJA)
+
+	SD1->(dbSetOrder(1))
+	SD1->(dbSeek(cChave))
+	While !SD1->(Eof()) .And. SD1->(D1_FILIAL+D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA) == cChave
+		nRecnoSD1 := SD1->(Recno())
+
+		If Empty(SD1->D1_ZDOCES)
+			aOrigem := buscaOrigemGerencial(SD1->D1_QUANT, @cErro)
+			If !Empty(cErro)
+				lRet := .F.
+				Exit
+			Endif
+			lTemOrigem := lTemOrigem .Or. ( Len(aOrigem) > 0 )
+		Endif
+
+		SD1->(dbGoto(nRecnoSD1))
+		SD1->(dbSkip())
+	Enddo
+
+	If ( lRet == .T. ) .And. ( lTemOrigem == .T. ) .And. Empty(GetNewPar("ZZ_TMENGER",""))
+		cErro	:= "Parâmetro ZZ_TMENGER (TM de entrada do estorno gerencial) não configurado."
+		lRet	:= .F.
+	Endif
+
+	If ( lRet == .F. )
+		FWAlertError("Não é possível excluir: falha ao retornar o saldo gerencial."+CRLF+CRLF+cErro, "Exclusão Documento de Entrada")
+	Endif
+
+	RestArea(aAreaSF1)
+	RestArea(aAreaSD1)
+Return lRet
+
+/*/
+	Localiza o item gerencial de origem do item fiscal posicionado.
+	Retorna {nRecnoSD1Gerencial, cArmazem, cEndereco} ou vazio quando não há origem gerencial.
+/*/
+Static Function buscaOrigemGerencial(nQuantidade, cErro)
+	Local aOrigem	:= {}	as array
+
+	If !Empty(SD1->D1_ZNFGER)
+		aOrigem := origemPorItem(@cErro)
+	Else
+		aOrigem := origemLegado(nQuantidade)
+	Endif
+Return aOrigem
+
+/*/
+	Origem pelo vínculo do item (Conversão Gerencial x Fiscal)
+/*/
+Static Function origemPorItem(cErro)
+	Local aOrigem		:= {}	as array
+	Local cChaveGer		:= ""	as character
+	Local cItemGer		:= ""	as character
+	Local cDocBaixa		:= ""	as character
+	Local nRecnoGer		:= 0	as numeric
+	Local cArmazem		:= ""	as character
+	Local cEndereco		:= ""	as character
+
+	cChaveGer	:= FwxFilial("SD1")+SD1->D1_ZNFGER+SD1->D1_ZSERGE+SD1->D1_ZFORGE+SD1->D1_ZLJGER
+	cItemGer	:= SD1->D1_ZITGER
+	cDocBaixa	:= SD1->D1_ZDOCD3
+
+	SD1->(dbSetOrder(1)) // D1_FILIAL+D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA+D1_COD+D1_ITEM
+	If SD1->(dbSeek(cChaveGer))
+		While !SD1->(Eof()) .And. SD1->(D1_FILIAL+D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA) == cChaveGer
+			If ( SD1->D1_ITEM == cItemGer )
+				nRecnoGer := SD1->(Recno())
+				Exit
+			Endif
+			SD1->(dbSkip())
+		Enddo
+	Endif
+
+	If ( nRecnoGer == 0 )
+		cErro := "Item gerencial de origem não encontrado: NF "+Alltrim(Substr(cChaveGer,Len(FwxFilial("SD1"))+1))+" Item "+cItemGer
+		Return {}
+	Endif
+
+	// Armazem/endereco de origem: os mesmos da baixa (SD3 de saida)
+	dbSelectArea("SD3")
+	SD3->(dbSetOrder(2)) // D3_FILIAL+D3_DOC+D3_COD
+	If SD3->(dbSeek(FwxFilial("SD3")+cDocBaixa+SD1->D1_COD))
+		While !SD3->(Eof()) .And. SD3->(D3_FILIAL+D3_DOC+D3_COD) == FwxFilial("SD3")+cDocBaixa+SD1->D1_COD
+			If ( SD3->D3_LOTECTL == SD1->D1_LOTECTL ) .And. Empty(SD3->D3_ESTORNO)
+				cArmazem	:= SD3->D3_LOCAL
+				cEndereco	:= SD3->D3_LOCALIZ
+				Exit
+			Endif
+			SD3->(dbSkip())
+		Enddo
+	Endif
+
+	If Empty(cArmazem)
+		cErro := "Movimento de baixa gerencial não encontrado (Doc. SD3 "+Alltrim(cDocBaixa)+", lote "+Alltrim(SD1->D1_LOTECTL)+")."
+		Return {}
+	Endif
+
+	aOrigem := {nRecnoGer, cArmazem, cEndereco}
+Return aOrigem
+
+/*/
+	Origem pelo processo legado (Copia NF Gerencial): vínculo no cabeçalho SF1 e item
+	gerencial com mesmo D1_COD/D1_ITEM. No legado a baixa ocorre na classificação.
+/*/
+Static Function origemLegado(nQuantidade)
+	Local cChaveGer		:= ""	as character
+	Local cCodigo		:= ""	as character
+	Local cItem			:= ""	as character
+	Local cArmazem		:= ""	as character
+	Local cEndereco		:= ""	as character
+
+	// Baixa legada desligada: nao houve baixa
+	If !GetNewPar("ZM_BXGEREN",.F.)
+		Return {}
+	Endif
+
+	// Pre-nota nao classificada (F1_STATUS vazio): no legado a baixa so ocorre na classificacao.
+	// D1_TES nao serve de criterio: a Copia NF Gerencial ja grava a TES na pre-nota.
+	SF1->(dbSetOrder(1))
+	If !SF1->(dbSeek(FwxFilial("SF1")+SD1->(D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA))) .Or. Empty(SF1->F1_ZNFGER) .Or. Empty(SF1->F1_STATUS)
+		Return {}
+	Endif
+
+	cChaveGer	:= FwxFilial("SD1")+SF1->F1_ZNFGER+SF1->F1_ZSERGER+SF1->F1_ZFORGER+SF1->F1_ZLOJGER
+	cCodigo		:= SD1->D1_COD
+	cItem		:= SD1->D1_ITEM
+
+	SD1->(dbSetOrder(1))
+	If !SD1->(dbSeek(cChaveGer+cCodigo+cItem))
+		Return {}
+	Endif
+
+	// Item gerencial sem baixa suficiente: nota classificada antes da baixa automatica
+	If ( SD1->D1_QTDEDEV < nQuantidade )
+		Return {}
+	Endif
+
+	dbSelectArea("SA1")
+	SA1->(dbSetOrder(1))
+	SA1->(dbSeek(FwxFilial("SA1")+SF1->F1_ZFORGER+SF1->F1_ZLOJGER))
+
+	cArmazem	:= GetNewPar("ZZ_ARMGERBM","ZZ")
+	cEndereco	:= SA1->A1_CGC
+Return {SD1->(Recno()), cArmazem, cEndereco}
+
+/*/
+	Executa o movimento interno múltiplo (MATA241)
+	aMovimento: {cProduto, nQuantidade, cArmazem, cEndereco, cLote, dValidade}
+/*/
+Static Function executaMovimento(cTm, cObservacao, aMovimento, cDocumento, cErro)
+	Local lRet			:= .T.	as logical
+	Local aAutoCab		:= {}	as array
+	Local aAutoItens	:= {}	as array
+	Local aRecord		:= {}	as array
+	Local aLogErro		:= {}	as array
+	Local nRecord		:= 0	as numeric
+
+	Private lMsErroAuto		:= .F.	as logical
+	Private lMsHelpAuto		:= .T.	as logical
+	Private lAutoErrNoFile	:= .T.	as logical
+
+	dbSelectArea("SB1")
+	SB1->(dbSetOrder(1))
+
+	cDocumento := NextNumero("SD3",2,"D3_DOC",.T.)
+
+	aAdd( aAutoCab, { "D3_FILIAL"	, FWxFilial("SD3")	, Nil } )
+	aAdd( aAutoCab, { "D3_DOC"		, cDocumento		, Nil } )
+	aAdd( aAutoCab, { "D3_EMISSAO"	, dDataBase			, Nil } )
+	aAdd( aAutoCab, { "D3_TM"		, cTm				, Nil } )
+	aAdd( aAutoCab, { "D3_OBS"		, cObservacao		, Nil } )
+
+	For nRecord := 1 To Len(aMovimento)
+		SB1->(dbSeek(FwxFilial("SB1")+aMovimento[nRecord,1]))
+
+		aRecord := {}
+		aAdd( aRecord, { "D3_COD"		, aMovimento[nRecord,1]	, Nil } )
+		aAdd( aRecord, { "D3_UM"		, SB1->B1_UM			, Nil } )
+		aAdd( aRecord, { "D3_QUANT"		, aMovimento[nRecord,2]	, Nil } )
+		aAdd( aRecord, { "D3_LOCAL"		, aMovimento[nRecord,3]	, Nil } )
+		aAdd( aRecord, { "D3_LOCALIZ"	, aMovimento[nRecord,4]	, Nil } )
+		aAdd( aRecord, { "D3_LOTECTL"	, aMovimento[nRecord,5]	, Nil } )
+		aAdd( aRecord, { "D3_DTVALID"	, aMovimento[nRecord,6]	, Nil } )
+
+		aAdd(aAutoItens, aRecord)
+	Next
+
+	MSExecAuto({|x,y,z| MATA241(x,y,z)}, aAutoCab, aAutoItens, 3)
+
+	If ( lMsErroAuto )
+		aLogErro	:= GetAutoGRLog()
+		cErro		:= "Erro no movimento interno (TM "+cTm+")."+CRLF
+		aEval(aLogErro, {|cLinha| cErro += cLinha + CRLF})
+		lRet		:= .F.
+	Endif
+Return lRet

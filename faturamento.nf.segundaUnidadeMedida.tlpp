@@ -15,6 +15,10 @@ Altera unidade de medida para o cliente.
 @version P12
 @database MSSQL,Oracle
 
+@history 25/11/2026, Gabriel Gonçalves, vProd passa a ser o valor faturado (soma da SD2) e o vUnCom so usa o C6_ZVLRNFE quando
+         quantidade x preco fecha com o faturado (ate 0,01); caso contrario, vUnCom = vProd / qCom. Evita vProd
+         diferente do vItem/duplicata quando os lotes arredondam lote a lote.
+
 /*/
 User Function segundaUnidadeMedida(aDadosNF)
 	Private aRetorno	:= aDadosNF		as array
@@ -26,10 +30,12 @@ Return aRetorno
 	Buscar dados Produto X Cliente - SA7
 */
 Static Function buscarProdutoXCliente()
-	Local cQuery		:= ""	as character
+	Local cQuery			:= ""	as character
 	Local cAlias
-	Local nPosicaoArray	:= 0	as integer
-	Local cTESRetorno	:= AllTrim(GetNewPar("FS_TESRET", ""))
+	Local nPosicaoArray		:= 0	as integer
+	Local cTESRetorno		:= AllTrim(GetNewPar("FS_TESRET", ""))
+	Local nValorProduto		:= 0	as numeric
+	Local nValorCalculado	:= 0	as numeric
 
 	For nPosicaoArray := 1 To Len(aRetorno[1])
 		cQuery := 	queryProdutoXCliente(nPosicaoArray)
@@ -58,8 +64,14 @@ Static Function buscarProdutoXCliente()
 				EndIf
 
 				If (cAlias)->C6_ZVLRNFE > 0
-					aRetorno[1][nPosicaoArray][16]	:= (cAlias)->C6_ZVLRNFE //vUnCom
-					aRetorno[1][nPosicaoArray][10]	:= aRetorno[1][nPosicaoArray][9] * aRetorno[1][nPosicaoArray][16] //vProd
+					nValorProduto	:= Round(aRetorno[1][nPosicaoArray][10], 2)
+					nValorCalculado	:= Round(aRetorno[1][nPosicaoArray][9] * (cAlias)->C6_ZVLRNFE, 2)
+
+					If Abs(nValorCalculado - nValorProduto) <= 0.01
+						aRetorno[1][nPosicaoArray][16]	:= (cAlias)->C6_ZVLRNFE //vUnCom - preco do pedido fecha com o faturado
+					ElseIf aRetorno[1][nPosicaoArray][9] > 0
+						aRetorno[1][nPosicaoArray][16]	:= nValorProduto / aRetorno[1][nPosicaoArray][9] //vUnCom - preco efetivo (vProd / qCom)
+					EndIf
 				EndIf
 
 				If !Empty((cAlias)->A7_CODCLI)

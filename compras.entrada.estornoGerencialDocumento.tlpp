@@ -1,0 +1,42 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "protheus.ch"
+
+namespace compras.entrada
+
+/*/ {Protheus.doc} estornoGerencialDocumento
+
+Retorna ao estoque gerencial (Z*) o saldo dos itens na exclusão do documento de entrada
+(MATA103), quando a nota foi originada de saldo gerencial (Conversão Gerencial x Fiscal
+ou legado "Copia NF Gerencial"). Chamada pelo PE SD1100E (por item): a primeira chamada
+estorna a nota inteira em um único movimento interno e as seguintes são ignoradas
+pelo controle de D1_ZDOCES.
+
+No estorno de classificação a nota volta a ser pré-nota e o saldo continua baixado,
+portanto não estorna. A viabilidade do estorno é validada antes no MT103EXC.
+
+Se o estorno falhar a exclusão é abortada (UserException desfaz a transação).
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+/*/
+User Function estornoGerencialDocumento()
+	Local cErro	:= ""	as character
+
+	If estornoClassificacao()
+		Return
+	Endif
+
+	If !estoque.movimentointerno.u_estornaNotaGerencial(@cErro)
+		UserException("Exclusão cancelada: falha ao retornar o saldo gerencial (Z*)."+CRLF+cErro)
+	Endif
+Return
+
+/*/
+	Identifica o estorno de classificação (nota volta a ser pré-nota)
+/*/
+Static Function estornoClassificacao()
+Return IsInCallStack("A140ESTCLA") .Or. IsInCallStack("A103ESTCLA") .Or. IsInCallStack("A103ESTNFCLASS")

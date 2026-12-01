@@ -1,0 +1,712 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "protheus.ch"
+
+// Estrutura do array aSelecionados
+#define S_RECNO		1
+#define S_LOTE		2
+#define S_INSPECAO	3
+#define S_NFGER		4
+#define S_SERIE		5
+#define S_FORNECE	6
+#define S_LOJA		7
+#define S_ITEM		8
+#define S_PRODUTO	9
+#define S_DESCRI	10
+#define S_SALDO		11
+#define S_VUNIT		12
+#define S_DTVALID	13
+#define S_ARMAZEM	14
+#define S_ENDERECO	15
+
+namespace compras.entrada
+
+/*/ {Protheus.doc} conversaoGerencial
+
+Conversão de Itens Gerenciais x NF Fiscal (SMUD 13357).
+Seleciona itens gerenciais (bobinas) de um ou mais documentos gerenciais do cliente,
+gera a pré-nota fiscal com os itens selecionados e baixa o saldo gerencial (Z*).
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+/*/
+User Function conversaoGerencial()
+	Local aAreaSF1			:= {}			as array
+
+	Private cCodCliente		:= ""			as character
+	Private cLojCliente		:= ""			as character
+	Private cNomeCliente	:= ""			as character
+	Private cCgcCliente		:= ""			as character
+	Private cNumDocumento	:= ""			as character
+	Private cSerie			:= ""			as character
+	Private dDtEmissao		:= CtoD(" ")	as date
+	Private lGerou			:= .F.			as logical
+	Private lValidaLotFor	:= .F.			as logical
+
+	aAreaSF1 := SF1->(getArea())
+
+	telaCabecalho()
+
+	// Com sucesso o SF1 fica posicionado na pre-nota gerada
+	If ( lGerou == .F. )
+		RestArea(aAreaSF1)
+	Endif
+Return
+
+/*/
+	Tela para informar cliente e cabeçalho da NF fiscal
+/*/
+Static Function telaCabecalho()
+	Local oDialog			:= Nil	as object
+	Local oPainelCentral	:= Nil	as object
+	Local oFont01			:= Nil	as object
+
+	Private oSayNomeCliente	:= Nil	as object
+	Private oGetCliente		:= Nil	as object
+	Private oGetLoja		:= Nil	as object
+	Private oGetNumDoc		:= Nil	as object
+	Private oGetSerie		:= Nil	as object
+	Private oGetDtEmissao	:= Nil	as object
+
+	cCodCliente		:= AvKey("","A1_COD")
+	cLojCliente		:= AvKey("","A1_LOJA")
+	cNumDocumento	:= AvKey("","F1_DOC")
+	cSerie			:= AvKey("","F1_SERIE")
+
+	oDialog := FWDialogModal():New()
+	oDialog:SetEscClose(.T.)
+	oDialog:setTitle("Conversão Gerencial x Fiscal")
+	oDialog:setSize(130, 300)
+	oDialog:createDialog()
+	oDialog:addCloseButton(Nil, "Cancelar")
+	oDialog:addOkButton( { || iif(validaCabecalho() .And. selecaoItens(), oDialog:OOWNER:END(), ) }, "Selecionar Itens")
+
+	oPainelCentral := TPanel():New( ,,, oDialog:getPanelMain() )
+	oPainelCentral:Align := CONTROL_ALIGN_ALLCLIENT
+
+	oFont01 := TFont():New( "Segoe UI Semibold",0,-13,,.T.,0,,700,.F.,.F.,,,,,, )
+
+	TSay():New( 008,015,{||"Cliente"},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,052,008)
+	TSay():New( 023,015,{||"No.Documento"},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,052,008)
+	TSay():New( 038,015,{||"Série"},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,052,008)
+	TSay():New( 053,015,{||"Data Emissão"},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,052,008)
+
+	TSay():New( 009,040,{||"*"},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_HRED,CLR_WHITE,004,008)
+	TSay():New( 024,062,{||"*"},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_HRED,CLR_WHITE,004,008)
+	TSay():New( 054,057,{||"*"},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_HRED,CLR_WHITE,004,008)
+
+	oSayNomeCliente := TSay():New( 008,150,{||cNomeCliente},oPainelCentral,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,140,008)
+
+	oGetCliente		:= TGet():New( 008,070,{|u| If(PCount()>0,cCodCliente:=u,cCodCliente)},oPainelCentral,040,008,'',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"SA1","cCodCliente",,,, .T.)
+	oGetCliente:bValid := {|| validaCliente()}
+
+	oGetLoja		:= TGet():New( 008,120,{|u| If(PCount()>0,cLojCliente:=u,cLojCliente)},oPainelCentral,023,008,'',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cLojCliente",,)
+	oGetLoja:bValid := {|| validaCliente()}
+
+	oGetNumDoc		:= TGet():New( 023,070,{|u| If(PCount()>0,cNumDocumento:=u,cNumDocumento)},oPainelCentral,055,008,'',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cNumDocumento",,)
+	oGetNumDoc:bChange := {|| formatarDocumento()}
+
+	oGetSerie		:= TGet():New( 038,070,{|u| If(PCount()>0,cSerie:=u,cSerie)},oPainelCentral,036,008,'',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cSerie",,)
+
+	oGetDtEmissao	:= TGet():New( 053,070,{|u| If(PCount()>0,dDtEmissao:=u,dDtEmissao)},oPainelCentral,049,008,'',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","dDtEmissao",,,, .T.)
+
+	oDialog:Activate()
+Return
+
+/*/
+	Valida cliente/loja. Após a consulta F3 SA1 (pesquisa por CNPJ) a loja vem do registro posicionado.
+/*/
+Static Function validaCliente()
+	Local lRet	:= .T.	as logical
+
+	cNomeCliente	:= ""
+	cCgcCliente		:= ""
+
+	If Empty(cCodCliente)
+		oSayNomeCliente:Refresh()
+		Return .T.
+	Endif
+
+	dbSelectArea("SA1")
+
+	// Retorno da consulta F3: SA1 posicionado no cliente escolhido
+	If Empty(cLojCliente) .And. SA1->A1_FILIAL == FwxFilial("SA1") .And. SA1->A1_COD == cCodCliente
+		cLojCliente := SA1->A1_LOJA
+	Endif
+
+	SA1->(dbSetOrder(1))
+	If SA1->(dbSeek(FwxFilial("SA1")+cCodCliente+AllTrim(cLojCliente)))
+		cLojCliente		:= SA1->A1_LOJA
+		cNomeCliente	:= SA1->A1_NOME
+		cCgcCliente		:= SA1->A1_CGC
+	Else
+		FWAlertHelp("Cliente não encontrado.", "Informe um cliente cadastrado.")
+		cLojCliente	:= AvKey("","A1_LOJA")
+		lRet		:= .F.
+	Endif
+
+	oSayNomeCliente:Refresh()
+Return lRet
+
+/*/
+	Formatar numero documento com Zeros a esquerda
+/*/
+Static Function formatarDocumento()
+	If ( IsDigit(cNumDocumento) )
+		cNumDocumento := StrZero(Val(cNumDocumento),9)
+	Else
+		cNumDocumento := StrZero(0,9)
+	EndIf
+Return
+
+/*/
+	Valida os dados do cabeçalho
+/*/
+Static Function validaCabecalho()
+	Local lRetorno	:= .T.	as logical
+
+	If Empty(cCodCliente) .Or. Empty(cLojCliente)
+		lRetorno	:= .F.
+		FWAlertHelp("Cliente e loja são obrigatórios.", "Preencher os campos Cliente e Loja.")
+		oGetCliente:SetFocus()
+	ElseIf !validaCliente()
+		lRetorno	:= .F.
+	ElseIf Empty(cCgcCliente)
+		lRetorno	:= .F.
+		FWAlertHelp("Cliente sem CNPJ cadastrado.", "O CNPJ do cliente identifica o endereço do saldo gerencial.")
+	ElseIf Empty(cNumDocumento) .Or. Val(cNumDocumento) == 0
+		lRetorno	:= .F.
+		FWAlertHelp("Número do documento é obrigatório.", "Preencher o campo Número Documento.")
+		oGetNumDoc:SetFocus()
+	ElseIf Empty(DtoS(dDtEmissao))
+		lRetorno	:= .F.
+		FWAlertHelp("Data emissão é obrigatória.", "Preencher o campo Data Emissão.")
+		oGetDtEmissao:SetFocus()
+	ElseIf !validaDocumentoEntrada()
+		lRetorno	:= .F.
+	Endif
+Return lRetorno
+
+/*/
+	Valida se o documento informado já existe para o cliente
+/*/
+Static Function validaDocumentoEntrada()
+	Local lRet	:= .T.	as logical
+
+	dbSelectArea("SF1")
+	SF1->(dbSetOrder(1))
+	If SF1->(dbSeek(FwxFilial("SF1")+AvKey(cNumDocumento,"F1_DOC")+AvKey(cSerie,"F1_SERIE")+cCodCliente+cLojCliente))
+		lRet := .F.
+		FWAlertHelp("Número documento informado já existe para o cliente.", "Verificar o número do documento informado.")
+	Endif
+Return lRet
+
+/*/
+	Tela de seleção dos itens gerenciais. Retorna .T. quando a pré-nota foi gerada.
+/*/
+Static Function selecaoItens()
+	Local oDialog			:= Nil	as object
+	Local oLayer			:= Nil	as object
+	Local oPnlFiltro		:= Nil	as object
+	Local oPnlItens			:= Nil	as object
+	Local oPnlSelecao		:= Nil	as object
+	Local oTabelaTmp		:= Nil	as object
+	Local oFont01			:= Nil	as object
+	Local nTotalItens		:= 0	as numeric
+
+	Private cAliasTmp		:= GetNextAlias()			as character
+	Private cMark			:= GetMark()				as character
+	Private lInverte		:= .F.						as logical
+	Private oMarkBrowse		:= Nil						as object
+	Private oBrwSelecao		:= Nil						as object
+	Private oSayContador	:= Nil						as object
+	Private aSelecionados	:= {}						as array
+	Private aGridSelecao	:= {}						as array
+	Private nMaxItens		:= GetNewPar("ZZ_MAXBOBG",99)	as numeric
+	Private cFiltroLote		:= Space(200)				as character
+	Private cFiltroInsp		:= Space(200)				as character
+	Private cFiltroNfGer	:= Space(100)				as character
+
+	lGerou := .F.
+
+	FWMsgRun(, {|| criaTabelaTmp(@oTabelaTmp), nTotalItens := carregaItens()}, "Processando", "Buscando itens gerenciais do cliente...")
+
+	If ( nTotalItens == 0 )
+		FWAlertWarning("Não existem itens gerenciais com saldo para o cliente "+Alltrim(cCodCliente)+"/"+Alltrim(cLojCliente)+;
+			" (endereço "+Alltrim(cCgcCliente)+").", "Conversão Gerencial x Fiscal")
+		oTabelaTmp:Delete()
+		Return .F.
+	Endif
+
+	oDialog := FWDialogModal():New()
+	oDialog:SetEscClose(.T.)
+	oDialog:setTitle("Seleção de Itens Gerenciais - "+Alltrim(cNomeCliente)+" - NF "+Alltrim(cNumDocumento)+"/"+Alltrim(cSerie))
+	oDialog:setSize(300, 600)
+	oDialog:createDialog()
+	oDialog:addCloseButton(Nil, "Cancelar")
+	oDialog:addOkButton( { || FWMsgRun(, {|oSay| lGerou := gerarPreNota(oSay)}, "Processando", "Gerando pré-nota e baixando saldo gerencial..."),;
+		iif(lGerou, oDialog:OOWNER:END(), ) }, "Gerar Pré-Nota")
+
+	oLayer := FWLayer():New()
+	oLayer:Init(oDialog:getPanelMain(), .F.)
+	oLayer:addLine("FILTRO", 15, .F.)
+	oLayer:addLine("ITENS", 50, .F.)
+	oLayer:addLine("SELECAO", 35, .F.)
+	oLayer:addCollumn("COL", 100, .F., "FILTRO")
+	oLayer:addCollumn("COL", 100, .F., "ITENS")
+	oLayer:addCollumn("COL", 100, .F., "SELECAO")
+
+	oPnlFiltro	:= oLayer:getColPanel("COL", "FILTRO")
+	oPnlItens	:= oLayer:getColPanel("COL", "ITENS")
+	oPnlSelecao	:= oLayer:getColPanel("COL", "SELECAO")
+
+	oFont01 := TFont():New( "Segoe UI Semibold",0,-12,,.T.,0,,700,.F.,.F.,,,,,, )
+
+	// Filtros (aceitam varios valores separados por ";")
+	TSay():New( 004,005,{||"Lote (ID Bobina)"},oPnlFiltro,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,070,008)
+	TGet():New( 012,005,{|u| If(PCount()>0,cFiltroLote:=u,cFiltroLote)},oPnlFiltro,140,008,'@!',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cFiltroLote",,)
+
+	TSay():New( 004,155,{||"Inspeção"},oPnlFiltro,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,070,008)
+	TGet():New( 012,155,{|u| If(PCount()>0,cFiltroInsp:=u,cFiltroInsp)},oPnlFiltro,140,008,'@!',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cFiltroInsp",,)
+
+	TSay():New( 004,305,{||"NF Gerencial"},oPnlFiltro,,oFont01,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,070,008)
+	TGet():New( 012,305,{|u| If(PCount()>0,cFiltroNfGer:=u,cFiltroNfGer)},oPnlFiltro,090,008,'@!',,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cFiltroNfGer",,)
+
+	TButton():New( 011,405,"Filtrar",oPnlFiltro,{|| aplicaFiltro(.F.)},040,011,,,,.T.,,"",,,,.F. )
+	TButton():New( 011,450,"Limpar",oPnlFiltro,{|| aplicaFiltro(.T.)},040,011,,,,.T.,,"",,,,.F. )
+
+	oSayContador := TSay():New( 013,500,{|| "Selecionados: "+cValToChar(Len(aSelecionados))+" / "+cValToChar(nMaxItens)},;
+		oPnlFiltro,,oFont01,.F.,.F.,.F.,.T.,CLR_BLUE,CLR_WHITE,090,008)
+
+	// Itens gerenciais disponiveis
+	(cAliasTmp)->(dbGoTop())
+
+	oMarkBrowse := MsSelect():New( cAliasTmp,"OK","",colunasMarkbrowser(),@lInverte,@cMark,{0,0,0,0},,,oPnlItens,,)
+	oMarkBrowse:oBrowse:Align		:= CONTROL_ALIGN_ALLCLIENT
+	oMarkBrowse:bAval				:= {|| marcaDesmarca()}
+	oMarkBrowse:oBrowse:lHasMark	:= .T.
+	oMarkBrowse:oBrowse:lCanAllMark	:= .F.
+
+	// Itens selecionados (pre-visualizacao da pre-nota)
+	oBrwSelecao := TWBrowse():New(0,0,10,10,,;
+		{"Lote","Inspeção","NF Gerencial","Série","Item","Produto","Descrição","Quantidade","Armazém"},;
+		{60,60,40,20,20,50,120,50,30},oPnlSelecao,,,,,,,,,,,,.F.,,.T.,,.F.,,,)
+	oBrwSelecao:Align := CONTROL_ALIGN_ALLCLIENT
+
+	atualizaSelecao()
+
+	oDialog:Activate()
+
+	(cAliasTmp)->(dbClearFilter())
+	oTabelaTmp:Delete()
+Return lGerou
+
+/*/
+	Cria tabela temporaria dos itens gerenciais
+/*/
+Static Function criaTabelaTmp(oTabelaTmp)
+	Local aFields	:= {}	as array
+
+	aAdd(aFields, { "OK"		, "C", 02, 0 })
+	aAdd(aFields, { "LOTE"		, "C", FWTamSX3("D1_LOTECTL")[1], 0 })
+	aAdd(aFields, { "INSPECAO"	, "C", FWTamSX3("D1_LOTEFOR")[1], 0 })
+	aAdd(aFields, { "NFGER"		, "C", FWTamSX3("D1_DOC")[1], 0 })
+	aAdd(aFields, { "SERIE"		, "C", FWTamSX3("D1_SERIE")[1], 0 })
+	aAdd(aFields, { "FORNECE"	, "C", FWTamSX3("D1_FORNECE")[1], 0 })
+	aAdd(aFields, { "LOJA"		, "C", FWTamSX3("D1_LOJA")[1], 0 })
+	aAdd(aFields, { "ITEM"		, "C", FWTamSX3("D1_ITEM")[1], 0 })
+	aAdd(aFields, { "PRODUTO"	, "C", FWTamSX3("D1_COD")[1], 0 })
+	aAdd(aFields, { "DESCRI"	, "C", FWTamSX3("B1_DESC")[1], 0 })
+	aAdd(aFields, { "SALDO"		, "N", FWTamSX3("D1_QUANT")[1], FWTamSX3("D1_QUANT")[2] })
+	aAdd(aFields, { "VUNIT"		, "N", FWTamSX3("D1_VUNIT")[1], FWTamSX3("D1_VUNIT")[2] })
+	aAdd(aFields, { "DTVALID"	, "D", 08, 0 })
+	aAdd(aFields, { "ARMAZEM"	, "C", FWTamSX3("D1_LOCAL")[1], 0 })
+	aAdd(aFields, { "ENDERECO"	, "C", FWTamSX3("BF_LOCALIZ")[1], 0 })
+	aAdd(aFields, { "RECSD1"	, "N", 12, 0 })
+
+	oTabelaTmp := FWTemporaryTable():New(cAliasTmp)
+	oTabelaTmp:SetFields(aFields)
+	oTabelaTmp:AddIndex("01", {"NFGER","SERIE","ITEM"})
+	oTabelaTmp:Create()
+Return
+
+/*/
+	Carrega os itens gerenciais com saldo do cliente. Retorna a quantidade de itens.
+	Item do cliente = saldo enderecado em armazem Z* no endereco igual ao CNPJ do cliente.
+/*/
+Static Function carregaItens()
+	Local cQuery	:= ""	as character
+	Local cAlias	:= ""	as character
+	Local nTotal	:= 0	as numeric
+
+	cQuery := "SELECT SD1.R_E_C_N_O_ RECSD1, D1_DOC, D1_SERIE, D1_FORNECE, D1_LOJA, D1_ITEM, D1_COD, B1_DESC,"+CRLF
+	cQuery += "       D1_LOTECTL, D1_LOTEFOR, (D1_QUANT - D1_QTDEDEV) SALDO, D1_VUNIT, D1_DTVALID, BF_LOCAL, BF_LOCALIZ"+CRLF
+
+	cQuery += "FROM "+RetSqlTab("SD1")+CRLF
+
+	cQuery += "INNER JOIN "+RetSqlTab("SF1")+" ON SF1.F1_FILIAL = SD1.D1_FILIAL"+CRLF
+	cQuery += "       AND SF1.F1_DOC = SD1.D1_DOC"+CRLF
+	cQuery += "       AND SF1.F1_SERIE = SD1.D1_SERIE"+CRLF
+	cQuery += "       AND SF1.F1_FORNECE = SD1.D1_FORNECE"+CRLF
+	cQuery += "       AND SF1.F1_LOJA = SD1.D1_LOJA"+CRLF
+	cQuery += "       AND SF1.F1_ESPECIE = 'GER'"+CRLF
+	cQuery += "       AND "+RetSqlDel("SF1")+CRLF
+
+	cQuery += "INNER JOIN "+RetSqlTab("SBF")+" ON "+RetSqlFil("SBF")+CRLF
+	cQuery += "       AND SBF.BF_PRODUTO = SD1.D1_COD"+CRLF
+	cQuery += "       AND SBF.BF_LOCAL = SD1.D1_LOCAL"+CRLF
+	cQuery += "       AND SBF.BF_LOCAL LIKE 'Z%'"+CRLF
+	cQuery += "       AND SBF.BF_LOTECTL = SD1.D1_LOTECTL"+CRLF
+	cQuery += "       AND SBF.BF_LOCALIZ = "+ValToSql(PadR(cCgcCliente,FWTamSX3("BF_LOCALIZ")[1]))+CRLF
+	cQuery += "       AND SBF.BF_QUANT > 0"+CRLF
+	cQuery += "       AND "+RetSqlDel("SBF")+CRLF
+
+	cQuery += "LEFT JOIN "+RetSqlTab("SB1")+" ON "+RetSqlFil("SB1")+CRLF
+	cQuery += "       AND SB1.B1_COD = SD1.D1_COD"+CRLF
+	cQuery += "       AND "+RetSqlDel("SB1")+CRLF
+
+	cQuery += "WHERE "+RetSqlFil("SD1")+CRLF
+	cQuery += "  AND "+RetSqlDel("SD1")+CRLF
+	cQuery += "  AND SD1.D1_LOCAL LIKE 'Z%'"+CRLF
+	cQuery += "  AND (SD1.D1_QUANT - SD1.D1_QTDEDEV) > 0"+CRLF
+
+	cQuery += "ORDER BY D1_DOC, D1_SERIE, D1_ITEM"
+
+	cAlias := MPSysOpenQuery(cQuery)
+
+	While !(cAlias)->(Eof())
+		RecLock(cAliasTmp, .T.)
+		(cAliasTmp)->OK			:= " "
+		(cAliasTmp)->LOTE		:= (cAlias)->D1_LOTECTL
+		(cAliasTmp)->INSPECAO	:= (cAlias)->D1_LOTEFOR
+		(cAliasTmp)->NFGER		:= (cAlias)->D1_DOC
+		(cAliasTmp)->SERIE		:= (cAlias)->D1_SERIE
+		(cAliasTmp)->FORNECE	:= (cAlias)->D1_FORNECE
+		(cAliasTmp)->LOJA		:= (cAlias)->D1_LOJA
+		(cAliasTmp)->ITEM		:= (cAlias)->D1_ITEM
+		(cAliasTmp)->PRODUTO	:= (cAlias)->D1_COD
+		(cAliasTmp)->DESCRI		:= (cAlias)->B1_DESC
+		(cAliasTmp)->SALDO		:= (cAlias)->SALDO
+		(cAliasTmp)->VUNIT		:= (cAlias)->D1_VUNIT
+		(cAliasTmp)->DTVALID	:= StoD((cAlias)->D1_DTVALID)
+		(cAliasTmp)->ARMAZEM	:= (cAlias)->BF_LOCAL
+		(cAliasTmp)->ENDERECO	:= (cAlias)->BF_LOCALIZ
+		(cAliasTmp)->RECSD1		:= (cAlias)->RECSD1
+		(cAliasTmp)->(MsUnlock())
+
+		nTotal++
+		(cAlias)->(dbSkip())
+	Enddo
+
+	(cAlias)->(dbCloseArea())
+Return nTotal
+
+/*/
+	Colunas do markbrowse
+/*/
+Static Function colunasMarkbrowser()
+	Local aStruct	:= {}	as array
+
+	aAdd(aStruct, { "OK"		,, " "				, "" })
+	aAdd(aStruct, { "LOTE"		,, "Lote (ID Bobina)", "@!" })
+	aAdd(aStruct, { "INSPECAO"	,, "Inspeção"		, "@!" })
+	aAdd(aStruct, { "NFGER"		,, "NF Gerencial"	, "@!" })
+	aAdd(aStruct, { "SERIE"		,, "Série"			, "@!" })
+	aAdd(aStruct, { "ITEM"		,, "Item"			, "@!" })
+	aAdd(aStruct, { "PRODUTO"	,, "Produto"		, "@!" })
+	aAdd(aStruct, { "DESCRI"	,, "Descrição"		, "@!" })
+	aAdd(aStruct, { "SALDO"		,, "Saldo"			, PesqPict("SD1","D1_QUANT") })
+	aAdd(aStruct, { "ARMAZEM"	,, "Armazém"		, "@!" })
+	aAdd(aStruct, { "FORNECE"	,, "Fornecedor"		, "@!" })
+	aAdd(aStruct, { "LOJA"		,, "Loja"			, "@!" })
+Return aStruct
+
+/*/
+	Marca/desmarca o item e atualiza o grid de selecionados.
+	A marca fica gravada na temporaria, mantendo a selecao entre filtros.
+/*/
+Static Function marcaDesmarca()
+	Local nPos	:= 0	as numeric
+
+	If ( (cAliasTmp)->OK == cMark )
+		RecLock(cAliasTmp, .F.)
+		(cAliasTmp)->OK := " "
+		(cAliasTmp)->(MsUnlock())
+
+		nPos := aScan(aSelecionados, {|x| x[S_RECNO] == (cAliasTmp)->RECSD1})
+		If ( nPos > 0 )
+			aDel(aSelecionados, nPos)
+			aSize(aSelecionados, Len(aSelecionados) - 1)
+		Endif
+	ElseIf ( Len(aSelecionados) >= nMaxItens )
+		FWAlertWarning("Limite de "+cValToChar(nMaxItens)+" bobinas por pré-nota atingido.", "Conversão Gerencial x Fiscal")
+	Else
+		RecLock(cAliasTmp, .F.)
+		(cAliasTmp)->OK := cMark
+		(cAliasTmp)->(MsUnlock())
+
+		aAdd(aSelecionados, { (cAliasTmp)->RECSD1, (cAliasTmp)->LOTE, (cAliasTmp)->INSPECAO, (cAliasTmp)->NFGER,;
+			(cAliasTmp)->SERIE, (cAliasTmp)->FORNECE, (cAliasTmp)->LOJA, (cAliasTmp)->ITEM, (cAliasTmp)->PRODUTO,;
+			(cAliasTmp)->DESCRI, (cAliasTmp)->SALDO, (cAliasTmp)->VUNIT, (cAliasTmp)->DTVALID, (cAliasTmp)->ARMAZEM,;
+			(cAliasTmp)->ENDERECO })
+	Endif
+
+	atualizaSelecao()
+	oMarkBrowse:oBrowse:Refresh()
+Return
+
+/*/
+	Atualiza o grid de itens selecionados e o contador
+/*/
+Static Function atualizaSelecao()
+	Local nRecord	:= 0	as numeric
+
+	aGridSelecao := {}
+
+	For nRecord := 1 To Len(aSelecionados)
+		aAdd(aGridSelecao, { aSelecionados[nRecord,S_LOTE], aSelecionados[nRecord,S_INSPECAO], aSelecionados[nRecord,S_NFGER],;
+			aSelecionados[nRecord,S_SERIE], aSelecionados[nRecord,S_ITEM], aSelecionados[nRecord,S_PRODUTO],;
+			aSelecionados[nRecord,S_DESCRI], Transform(aSelecionados[nRecord,S_SALDO], PesqPict("SD1","D1_QUANT")),;
+			aSelecionados[nRecord,S_ARMAZEM] })
+	Next
+
+	// TWBrowse nao aceita array vazio
+	If Empty(aGridSelecao)
+		aAdd(aGridSelecao, { "", "", "", "", "", "", "", "", "" })
+	Endif
+
+	oBrwSelecao:SetArray(aGridSelecao)
+	oBrwSelecao:bLine := {|| aGridSelecao[oBrwSelecao:nAt] }
+	oBrwSelecao:Refresh()
+	oSayContador:Refresh()
+Return
+
+/*/
+	Aplica (ou limpa) os filtros de lote, inspeção e NF gerencial
+/*/
+Static Function aplicaFiltro(lLimpar)
+	Local cFiltro	:= ""	as character
+
+	If ( lLimpar == .T. )
+		cFiltroLote		:= Space(200)
+		cFiltroInsp		:= Space(200)
+		cFiltroNfGer	:= Space(100)
+	Endif
+
+	(cAliasTmp)->(dbClearFilter())
+
+	// Expressao simples (campo $ valor) para o filtro ser resolvido no banco pela temporaria
+	cFiltro := juntaFiltro(cFiltro, montaFiltro(cFiltroLote, "LOTE"))
+	cFiltro := juntaFiltro(cFiltro, montaFiltro(cFiltroInsp, "INSPECAO"))
+	cFiltro := juntaFiltro(cFiltro, montaFiltro(cFiltroNfGer, "NFGER"))
+
+	If !Empty(cFiltro)
+		(cAliasTmp)->(dbSetFilter(&("{|| "+cFiltro+"}"), cFiltro))
+	Endif
+
+	(cAliasTmp)->(dbGoTop())
+	oMarkBrowse:oBrowse:Refresh()
+Return
+
+/*/
+	Monta a expressão de um campo: aceita se algum valor (separado por ";") estiver contido no campo
+/*/
+Static Function montaFiltro(cValores, cCampo)
+	Local cExpressao	:= ""	as character
+	Local cValor		:= ""	as character
+	Local aTokens		:= {}	as array
+	Local nToken		:= 0	as numeric
+
+	If Empty(cValores)
+		Return ""
+	Endif
+
+	aTokens := StrTokArr(Alltrim(cValores), ";")
+
+	For nToken := 1 To Len(aTokens)
+		cValor := StrTran(Upper(Alltrim(aTokens[nToken])), "'", "")
+		If !Empty(cValor)
+			cExpressao += iif(Empty(cExpressao), "", " .Or. ") + "'" + cValor + "' $ " + cCampo
+		Endif
+	Next
+
+	If !Empty(cExpressao)
+		cExpressao := "(" + cExpressao + ")"
+	Endif
+Return cExpressao
+
+/*/
+	Junta as expressões de filtro com .And.
+/*/
+Static Function juntaFiltro(cFiltro, cExpressao)
+	If Empty(cExpressao)
+		Return cFiltro
+	ElseIf Empty(cFiltro)
+		Return cExpressao
+	Endif
+Return cFiltro + " .And. " + cExpressao
+
+/*/
+	Gera a pré-nota (MATA140) com os itens selecionados e baixa o saldo gerencial.
+	Pré-nota e baixa ficam na mesma transação.
+/*/
+Static Function gerarPreNota(oSay)
+	Local lRet			:= .T.	as logical
+	Local aAutoCab		:= {}	as array
+	Local aAutoItens	:= {}	as array
+	Local aBaixa		:= {}	as array
+	Local aLogErro		:= {}	as array
+	Local cErro			:= ""	as character
+	Local cDocBaixa		:= ""	as character
+
+	Private lMsErroAuto		:= .F.	as logical
+	Private lMsHelpAuto		:= .T.	as logical
+	Private lAutoErrNoFile	:= .T.	as logical
+
+	If ( Len(aSelecionados) == 0 )
+		FWAlertWarning("Nenhum item gerencial selecionado.", "Conversão Gerencial x Fiscal")
+		Return .F.
+	Endif
+
+	If !validaDocumentoEntrada()
+		Return .F.
+	Endif
+
+	montaPreNota(@aAutoCab, @aAutoItens, @aBaixa)
+
+	Begin Transaction
+
+		MsExecAuto({|x,y,z| MATA140(x,y,z)}, aAutoCab, aAutoItens, 3)
+
+		If ( lMsErroAuto )
+			aLogErro	:= GetAutoGRLog()
+			cErro		:= "Erro ao gerar a pré-nota."+CRLF
+			aEval(aLogErro, {|cLinha| cErro += cLinha + CRLF})
+			lRet		:= .F.
+			DisarmTransaction()
+		Else
+			lRet := estoque.movimentointerno.u_baixaItemGerencial(aBaixa, "Conv.Ger NF: "+Alltrim(cNumDocumento)+"/"+Alltrim(cSerie), @cDocBaixa, @cErro)
+
+			If ( lRet == .T. )
+				lRet := gravaVinculoGerencial(cDocBaixa, @cErro)
+			Endif
+
+			If ( lRet == .F. )
+				DisarmTransaction()
+			Endif
+		Endif
+
+	End Transaction
+
+	If ( lRet == .T. )
+		SF1->(dbSetOrder(1))
+		SF1->(dbSeek(FwxFilial("SF1")+AvKey(cNumDocumento,"F1_DOC")+AvKey(cSerie,"F1_SERIE")+cCodCliente+cLojCliente))
+		FWAlertSuccess("Pré-nota "+Alltrim(cNumDocumento)+"/"+Alltrim(cSerie)+" gerada com "+cValToChar(Len(aSelecionados))+;
+			" item(ns)."+CRLF+"Saldo gerencial baixado no documento "+Alltrim(cDocBaixa)+".", "Conversão Gerencial x Fiscal")
+	Else
+		FWAlertError(cErro, "Conversão Gerencial x Fiscal")
+	Endif
+Return lRet
+
+/*/
+	Monta cabeçalho/itens da pré-nota e os itens da baixa gerencial
+/*/
+Static Function montaPreNota(aAutoCab, aAutoItens, aBaixa)
+	Local aRecord		:= {}	as array
+	Local cArmazem		:= ""	as character
+	Local nTamItem		:= 0	as numeric
+	Local nRecord		:= 0	as numeric
+
+	cArmazem	:= GetNewPar("ZZ_ARMGERB","")
+	nTamItem	:= FWTamSX3("D1_ITEM")[1]
+
+	aAdd( aAutoCab, { "F1_FILIAL"	, FWxFilial("SF1")					, Nil } )
+	aAdd( aAutoCab, { "F1_TIPO"		, "B"								, Nil } )
+	aAdd( aAutoCab, { "F1_FORMUL"	, "N"								, Nil } )
+	aAdd( aAutoCab, { "F1_DOC"		, AvKey(cNumDocumento,"F1_DOC")		, Nil } )
+	aAdd( aAutoCab, { "F1_SERIE"	, AvKey(cSerie,"F1_SERIE")			, Nil } )
+	aAdd( aAutoCab, { "F1_DTDIGIT"	, dDataBase							, Nil } )
+	aAdd( aAutoCab, { "F1_ESPECIE"	, "NF"								, Nil } )
+	aAdd( aAutoCab, { "F1_FORNECE"	, cCodCliente						, Nil } )
+	aAdd( aAutoCab, { "F1_LOJA"		, cLojCliente						, Nil } )
+	aAdd( aAutoCab, { "F1_EMISSAO"	, dDtEmissao						, Nil } )
+
+	For nRecord := 1 To Len(aSelecionados)
+		aRecord := {}
+
+		// TES nao e informada: usuario define na classificacao
+		aAdd( aRecord, { "D1_ITEM"		, StrZero(nRecord, nTamItem)			, Nil } )
+		aAdd( aRecord, { "D1_COD"		, aSelecionados[nRecord,S_PRODUTO]		, Nil } )
+		aAdd( aRecord, { "D1_QUANT"		, aSelecionados[nRecord,S_SALDO]		, Nil } )
+		aAdd( aRecord, { "D1_VUNIT"		, aSelecionados[nRecord,S_VUNIT]		, Nil } )
+		aAdd( aRecord, { "D1_TOTAL"		, Round(aSelecionados[nRecord,S_VUNIT] * aSelecionados[nRecord,S_SALDO], 2), Nil } )
+		If !Empty(cArmazem)
+			aAdd( aRecord, { "D1_LOCAL"	, cArmazem								, Nil } )
+		Endif
+		aAdd( aRecord, { "D1_LOTECTL"	, aSelecionados[nRecord,S_LOTE]			, Nil } )
+		aAdd( aRecord, { "D1_DTVALID"	, aSelecionados[nRecord,S_DTVALID]		, Nil } )
+		aAdd( aRecord, { "D1_LOTEFOR"	, aSelecionados[nRecord,S_INSPECAO]		, Nil } )
+
+		aAdd(aAutoItens, aRecord)
+
+		aAdd(aBaixa, { aSelecionados[nRecord,S_RECNO], aSelecionados[nRecord,S_ARMAZEM],;
+			aSelecionados[nRecord,S_ENDERECO], aSelecionados[nRecord,S_SALDO] })
+	Next nRecord
+Return
+
+/*/
+	Grava o vínculo com o item gerencial de origem e o documento SD3 da baixa na pré-nota gerada.
+	Gravado por RecLock (campos visuais não passam pelo ExecAuto). O D1_ITEM da pré-nota
+	corresponde à posição do item em aSelecionados (conferido pelo lote).
+	Retorna .F. se a pré-nota não for encontrada ou se algum item selecionado ficar sem
+	vínculo: o chamador desfaz a transação (pré-nota + baixa), evitando baixa sem vínculo.
+/*/
+Static Function gravaVinculoGerencial(cDocBaixa, cErro)
+	Local cChaveSF1		:= ""	as character
+	Local cChaveSD1		:= ""	as character
+	Local nPos			:= 0	as numeric
+	Local nVinculados	:= 0	as numeric
+
+	cChaveSF1 := FwxFilial("SF1")+AvKey(cNumDocumento,"F1_DOC")+AvKey(cSerie,"F1_SERIE")+cCodCliente+cLojCliente
+	cChaveSD1 := FwxFilial("SD1")+AvKey(cNumDocumento,"D1_DOC")+AvKey(cSerie,"D1_SERIE")+cCodCliente+cLojCliente
+
+	dbSelectArea("SF1")
+	SF1->(dbSetOrder(1))
+	If !SF1->(dbSeek(cChaveSF1))
+		cErro := "Pré-nota "+Alltrim(cNumDocumento)+"/"+Alltrim(cSerie)+" não encontrada após a gravação. Operação desfeita."
+		Return .F.
+	Endif
+
+	RecLock("SF1", .F.)
+	SF1->F1_ZCONVG := "S"
+	SF1->(MsUnlock())
+
+	dbSelectArea("SD1")
+	SD1->(dbSetOrder(1))
+	If SD1->(dbSeek(cChaveSD1))
+		While !SD1->(Eof()) .And. SD1->(D1_FILIAL+D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA) == cChaveSD1
+			nPos := Val(SD1->D1_ITEM)
+			If ( nPos > 0 ) .And. ( nPos <= Len(aSelecionados) ) .And. ( SD1->D1_LOTECTL == aSelecionados[nPos,S_LOTE] )
+				RecLock("SD1", .F.)
+				SD1->D1_ZNFGER	:= aSelecionados[nPos,S_NFGER]
+				SD1->D1_ZSERGE	:= aSelecionados[nPos,S_SERIE]
+				SD1->D1_ZFORGE	:= aSelecionados[nPos,S_FORNECE]
+				SD1->D1_ZLJGER	:= aSelecionados[nPos,S_LOJA]
+				SD1->D1_ZITGER	:= aSelecionados[nPos,S_ITEM]
+				SD1->D1_ZDOCD3	:= cDocBaixa
+				SD1->(MsUnlock())
+				nVinculados++
+			Endif
+			SD1->(dbSkip())
+		Enddo
+	Endif
+
+	If ( nVinculados <> Len(aSelecionados) )
+		cErro := "Não foi possível vincular todos os itens da pré-nota ao saldo gerencial ("+;
+			cValToChar(nVinculados)+" de "+cValToChar(Len(aSelecionados))+"). Operação desfeita."
+		Return .F.
+	Endif
+Return .T.

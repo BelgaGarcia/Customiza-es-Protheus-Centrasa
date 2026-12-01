@@ -1,3 +1,4 @@
+#include "tlpp-core.th"
 #include "totvs.ch"
 
 #Define TAB    Chr(9)             // TABULAÇÃO (TAB)
@@ -239,7 +240,7 @@ User Function checarLoteDigitadoBobina(cCodigoProduto, cNumeroLote, cNomeCampo, 
 	Local cOper6Fis   := Strtran(Alltrim(SuperGetMV("ZV_D1OPER6", .F., "")),";","#")
 
 	DbSelectArea("SB8")
-	If !Empty(cNumeroLote) .AND. !FWIsInCallStack("NFENFECOB") .AND. !FWIsInCallStack("compras.entrada.u_Notagerencial") .And. !FWIsInCallStack("faturamento.pedido.u_Enviasaldogerencial");
+	If !Empty(cNumeroLote) .AND. !FWIsInCallStack("NFENFECOB") .AND. !FWIsInCallStack("compras.entrada.u_Notagerencial") .And. !FWIsInCallStack("compras.entrada.u_conversaoGerencial") .And. !FWIsInCallStack("faturamento.pedido.u_Enviasaldogerencial");
 		.AND. !FWIsInCallStack("compras.entrada.u_devolucaoIndustrializacao") // Amarracao NF triangular
 
 		Do Case

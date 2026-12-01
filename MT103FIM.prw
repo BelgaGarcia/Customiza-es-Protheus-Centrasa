@@ -9,6 +9,7 @@ Chamar enderecamento automatico apos classificar NF
 
 @history 28/08/2025, Gabriel Gonçalves, Adicionada a função de movimento interno do Gerencial.
 @history 24/11/2025, Elcilei Lopes, Adicionado rotina para baixar titulo de retorno beneficiamento
+@history 22/10/2026, Gabriel Goncalves, SMUD 13357 - Enderecamento automatico na classificacao da Conversao Gerencial x Fiscal (baixa ocorre na geracao da pre-nota)
 
 @see Desativar MV_DISTMOV para enderecamento automatico
 /*/
@@ -43,12 +44,11 @@ User Function MT103FIM()
 			estoque.movimentointerno.u_Nfgerencial()
 		EndIf
 
-		If ( lLigaEndAuto == .T.) .And. (Findfunction("estoque.nf.u_enderecarAutomatico")) .And. (!Empty(SF1->F1_ZNFGER)) .AND. !ALLTRIM(SD1->D1_CF)$cNaoClassifica
+		If ( lLigaEndAuto == .T.) .And. (Findfunction("estoque.nf.u_enderecarAutomatico")) .And. (!Empty(SF1->F1_ZNFGER) .Or. SF1->F1_ZCONVG == "S") .AND. !ALLTRIM(SD1->D1_CF)$cNaoClassifica
 			estoque.nf.U_enderecarAutomatico()
 		EndIf
 
 	EndIf
 
 	restarea(aArea)
-
 Return nil

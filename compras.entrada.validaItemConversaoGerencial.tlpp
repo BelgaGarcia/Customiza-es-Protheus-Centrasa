@@ -1,0 +1,103 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "protheus.ch"
+
+namespace compras.entrada
+
+/*/ {Protheus.doc} validaItemConversaoGerencial
+
+Validação da linha posicionada (n) da pré-nota para itens originados de saldo gerencial
+(Conversão Gerencial x Fiscal, D1_ZNFGER preenchido). Chamada pelo PE MT140LOK.
+
+- Quantidade não pode ser alterada (regra 1:1 com o item gerencial).
+- Produto só pode ser alterado se o lote (D1_LOTECTL) não tiver entrada fiscal
+  (SD1 fora dos armazéns Z*) em outra nota, evitando duplicidade de D1_LOTECTL.
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+
+@return logical, Linha válida
+/*/
+User Function validaItemConversaoGerencial()
+	Local lRet			:= .T.	as logical
+	Local aAreaSD1		:= {}	as array
+	Local nPosNfGer		:= 0	as numeric
+	Local cChave		:= ""	as character
+	Local cItem			:= ""	as character
+	Local cProduto		:= ""	as character
+	Local cLote			:= ""	as character
+	Local nQuantidade	:= 0	as numeric
+
+	// Geracao da pre-nota pela propria rotina de conversao
+	If FWIsInCallStack("compras.entrada.u_conversaoGerencial")
+		Return .T.
+	Endif
+
+	nPosNfGer := GdFieldPos("D1_ZNFGER")
+
+	If ( nPosNfGer == 0 ) .Or. GdDeleted(n, aHeader, aCols) .Or. Empty(GdFieldGet("D1_ZNFGER", n))
+		Return .T.
+	Endif
+
+	If ( Type("cNFiscal") <> "C" ) .Or. ( Type("cA100For") <> "C" )
+		Return .T.
+	Endif
+
+	cItem		:= GdFieldGet("D1_ITEM", n)
+	cProduto	:= GdFieldGet("D1_COD", n)
+	cLote		:= GdFieldGet("D1_LOTECTL", n)
+	nQuantidade	:= GdFieldGet("D1_QUANT", n)
+
+	aAreaSD1	:= SD1->(getArea())
+	cChave		:= FwxFilial("SD1")+cNFiscal+cSerie+cA100For+cLoja
+
+	// Situacao gravada do item (a linha pode ter sido alterada na tela)
+	SD1->(dbSetOrder(1))
+	If SD1->(dbSeek(cChave))
+		While !SD1->(Eof()) .And. SD1->(D1_FILIAL+D1_DOC+D1_SERIE+D1_FORNECE+D1_LOJA) == cChave
+			If ( SD1->D1_ITEM == cItem )
+				If ( nQuantidade <> SD1->D1_QUANT )
+					lRet := .F.
+					FWAlertWarning("Item originado de saldo gerencial: a quantidade não pode ser alterada."+CRLF+;
+						"Quantidade original: "+cValToChar(SD1->D1_QUANT), "Pré-Nota - Item "+cItem)
+				ElseIf ( cProduto <> SD1->D1_COD ) .And. existeEntradaFiscal(cLote)
+					lRet := .F.
+					FWAlertWarning("O lote (ID Bobina) "+Alltrim(cLote)+" já possui entrada fiscal."+CRLF+;
+						"O código do produto só pode ser alterado na primeira entrada fiscal do lote.", "Pré-Nota - Item "+cItem)
+				Endif
+
+				Exit
+			Endif
+
+			SD1->(dbSkip())
+		Enddo
+	Endif
+
+	RestArea(aAreaSD1)
+Return lRet
+
+/*/
+	Verifica se o lote possui entrada fiscal (fora dos armazéns gerenciais Z*) em outra nota
+/*/
+Static Function existeEntradaFiscal(cLote)
+	Local lRet		:= .F.	as logical
+	Local cQuery	:= ""	as character
+	Local cAlias	:= ""	as character
+
+	cQuery := "SELECT COUNT(*) QTD FROM "+RetSqlTab("SD1")+CRLF
+	cQuery += "WHERE "+RetSqlFil("SD1")+CRLF
+	cQuery += "  AND "+RetSqlDel("SD1")+CRLF
+	cQuery += "  AND SD1.D1_LOTECTL = "+ValToSql(cLote)+CRLF
+	cQuery += "  AND SD1.D1_LOCAL NOT LIKE 'Z%'"+CRLF
+	cQuery += "  AND NOT (SD1.D1_DOC = "+ValToSql(cNFiscal)+" AND SD1.D1_SERIE = "+ValToSql(cSerie)+;
+		" AND SD1.D1_FORNECE = "+ValToSql(cA100For)+" AND SD1.D1_LOJA = "+ValToSql(cLoja)+")"
+
+	cAlias := MPSysOpenQuery(cQuery)
+	
+	lRet := ( (cAlias)->QTD > 0 )
+
+	(cAlias)->(dbCloseArea())
+Return lRet

@@ -1,0 +1,69 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "protheus.ch"
+
+namespace compras.entrada
+
+/*/ {Protheus.doc} estornoGerencialPreNota
+
+Retorna ao estoque gerencial (Z*) o saldo dos itens da pré-nota originados de saldo
+gerencial, na exclusão da pré-nota (MATA140). Chamada pelo PE SD1140E.
+
+- Exclusão: estorna todos os itens da pré-nota em um único movimento interno (o controle
+  por D1_ZDOCES evita estorno em dobro caso o PE seja chamado por item).
+- Alteração: estorna apenas o item posicionado se a linha estiver excluída no aCols.
+
+Se o estorno falhar a exclusão é abortada (UserException desfaz a transação).
+
+@type function
+@author Gabriel Gonçalves
+@since 22/10/2026
+@version P12
+@database ORACLE
+/*/
+User Function estornoGerencialPreNota()
+	Local cErro			:= ""	as character
+
+	If ( Type("ALTERA") == "L" ) .And. ( ALTERA == .T. )
+		If linhaExcluida(SD1->D1_ITEM)
+			If !estoque.movimentointerno.u_estornaItemGerencial(@cErro)
+				abortaExclusao(cErro)
+			Endif
+		Endif
+	Else
+		If !estoque.movimentointerno.u_estornaNotaGerencial(@cErro)
+			abortaExclusao(cErro)
+		Endif
+	Endif
+
+Return
+
+/*/
+	Verifica se o item está excluído no aCols da alteração
+/*/
+Static Function linhaExcluida(cItem)
+	Local lRet		:= .F.	as logical
+	Local nPosItem	:= 0	as numeric
+	Local nLinha	:= 0	as numeric
+
+	If ( Type("aCols") <> "A" ) .Or. ( Type("aHeader") <> "A" )
+		Return .F.
+	Endif
+
+	nPosItem := aScan(aHeader, {|x| AllTrim(x[2]) == "D1_ITEM"})
+	If ( nPosItem == 0 )
+		Return .F.
+	Endif
+
+	nLinha := aScan(aCols, {|x| x[nPosItem] == cItem})
+	If ( nLinha > 0 )
+		lRet := GdDeleted(nLinha, aHeader, aCols)
+	Endif
+Return lRet
+
+/*/
+	Aborta a exclusão: a exceção desfaz a transação do padrão
+/*/
+Static Function abortaExclusao(cErro)
+	UserException("Exclusão cancelada: falha ao retornar o saldo gerencial (Z*)."+CRLF+cErro)
+Return
