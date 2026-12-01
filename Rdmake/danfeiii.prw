@@ -27,6 +27,21 @@
 #DEFINE MAXMENL   080                                                // Máximo de caracteres por linha de dados adicionais
 #DEFINE MAXVALORC 011                                                // Máximo de caracteres por linha de valores numéricos
 #DEFINE MAXCODPRD 060                                                // Máximo de caracteres do codigo de produtos/servicos
+#DEFINE MAXITEMN   009					// Leiaute NT 2026.010 (usado por PrtNewDnf; antigo MAXITEM)
+#DEFINE MAXITP2N   027					// Leiaute NT 2026.010 (usado por PrtNewDnf; antigo MAXITEMP2)
+#DEFINE MAXITP2FN  056					// Leiaute NT 2026.010 (usado por PrtNewDnf; antigo MAXITEMP2F)
+#DEFINE MAXITP3N   027					// Leiaute NT 2026.010 (usado por PrtNewDnf; antigo MAXITEMP3)
+#DEFINE RTCCOLFIM  798					// Borda direita dos quadros (NT 2026.010)
+#DEFINE RTCCANH    806					// Borda esquerda do canhoto (NT 2026.010)
+#DEFINE RTCLIMV    616					// Borda inferior dos quadros (NT 2026.010)
+#DEFINE RTCPASSO   8					// Passo vertical das Linhas_Item (NT 2026.010)
+#DEFINE RTCQRLADO  77					// Lado do QR Code (NT 2026.010)
+#DEFINE RTCLARGMED 5.1					// Largura de uma maiuscula media do oFont07 de 7 pt
+static __cDnfKey	:= ""	// RtcDanfNov: filial + data base da ultima avaliacao
+static __lDnfNov	:= .F.	// RtcDanfNov: resultado da ultima avaliacao
+
+static lspedTSSID	:= nil
+static lgetErpId	:= nil
 
 /*/
 ÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜ
@@ -119,22 +134,30 @@ If ( !Empty( MV_PAR06 ) .and. MV_PAR06 == 1 )
 Else
 	If lContinua
 		if MV_PAR04==1
-				cTabela	:= 'SF1'
-				cCampos := 'COUNT(*) AS TOTAL, MAX(SF1.F1_DOC) AS MAIOR, MIN(SF1.F1_DOC) AS MENOR'
+			cTabela	:= 'SF1'
+			cCampos := 'COUNT(*) AS TOTAL, MAX(SF1.F1_DOC) AS MAIOR, MIN(SF1.F1_DOC) AS MENOR'
 
-			elseif MV_PAR04==2
-				cTabela	:= 'SF2'
-				cCampos := 'COUNT(*) AS TOTAL, MAX(SF2.F2_DOC) AS MAIOR, MIN(SF2.F2_DOC) AS MENOR'
+		elseif MV_PAR04==2
+			cTabela	:= 'SF2'
+			cCampos := 'COUNT(*) AS TOTAL, MAX(SF2.F2_DOC) AS MAIOR, MIN(SF2.F2_DOC) AS MENOR'
 
-			endif
+		endif
 
-			cAliasChk := setQuery(cTabela, cCampos, .F.)
-			(cAliasChk)->(DBGoTop())
-			nQtdTotal	:= (cAliasChk)->TOTAL
-			MV_PAR01 	:= (cAliasChk)->MENOR
-			MV_PAR02 	:= (cAliasChk)->MAIOR
-			nQtdDocs 	:=Val(Alltrim(MV_PAR02)) - Val(Alltrim(MV_PAR01))
-			(cAliasChk)->(DbCloseArea())
+		cAliasChk := setQuery(cTabela, cCampos, .F.)
+		(cAliasChk)->(DBGoTop())
+		nQtdTotal	:= (cAliasChk)->TOTAL
+		MV_PAR01 	:= (cAliasChk)->MENOR
+		MV_PAR02 	:= (cAliasChk)->MAIOR
+		nQtdDocs 	:=Val(Alltrim(MV_PAR02)) - Val(Alltrim(MV_PAR01))
+		(cAliasChk)->(DbCloseArea())
+		
+		if existFunc("SpedTamDoc")
+			aDocTam := SpedTamDoc("55", .T.)
+			MV_PAR01 := padr(MV_PAR01,aDocTam[2])
+			MV_PAR02 := padr(MV_PAR02,aDocTam[2])
+			MV_PAR03 := padr(MV_PAR03,aDocTam[1])
+			aDocTam := aSize(aDocTam,0)
+		endIf
 
 		if lJob	
 			if nQtdTotal > nLimitImp .and. lImprime		
@@ -520,14 +543,14 @@ If !lImpDir
 							// o objeto NFEPROC, caso tenha, deixarei na mesma estrutura do legado.					
 							// @autor: Douglas Parreja	@since 30/10/2017												
 							//-----------------------------------------------------------------------												
-							oRetNF := XmlParser(aXML[nX][2],"_",@cAviso,@cErro)				 	
+							oRetNF := TSSXmlParser(aXML[nX][2],"_",@cAviso,@cErro)				 	
 							if ValAtrib("oRetNF:_NFEPROC") <> "U"
 								oNfe := WSAdvValue( oRetNF,"_NFEPROC","string",NIL,NIL,NIL,NIL,NIL)				
 							else
 								oNfe := oRetNF
 							endif
 							
-							oNfeDPEC := XmlParser(aXML[nX][4],"_",@cAviso,@cErro)
+							oNfeDPEC := TSSXmlParser(aXML[nX][4],"_",@cAviso,@cErro)
 							If Empty(cAviso) .And. Empty(cErro)
 								ImpDet(@oDanfe,oNFe,cAutoriza,cModalidade,oNfeDPEC,cCodAutDPEC,aXml[nX][6],aXml[nX][7],aNotas[nX],aXml[nX][11])
 								lExistNfe := .T.
@@ -677,14 +700,14 @@ If !lImpDir
 						// o objeto NFEPROC, caso tenha, deixarei na mesma estrutura do legado.					
 						// @autor: Douglas Parreja	@since 30/10/2017												
 						//-----------------------------------------------------------------------												
-						oRetNF := XmlParser(aXML[nX][2],"_",@cAviso,@cErro)				 	
+						oRetNF := TSSXmlParser(aXML[nX][2],"_",@cAviso,@cErro)				 	
 						if ValAtrib("oRetNF:_NFEPROC") <> "U"
 							oNfe := WSAdvValue( oRetNF,"_NFEPROC","string",NIL,NIL,NIL,NIL,NIL)				
 						else
 							oNfe := oRetNF
 						endif
 						
-						oNfeDPEC := XmlParser(aXML[nX][4],"_",@cAviso,@cErro)
+						oNfeDPEC := TSSXmlParser(aXML[nX][4],"_",@cAviso,@cErro)
 						//(se possui protocolo ou protocolo dpec ou a modalidade de transmissao for 2 ou 5) E codigo retorno nao esta na lista
 						If (!Empty(cAutoriza) .Or. !Empty(cCodAutDPEC) .Or. Alltrim(aXML[nX][8])$"2,5") .And. !cCodRetNFE $ RetCodDene()
 							If aNotas[nX][02]=="E" .And. MV_PAR04==1 .And. (oNfe:_NFE:_INFNFE:_IDE:_TPNF:TEXT=="0")
@@ -845,11 +868,11 @@ If !lImpDir
 							cNaoAut += aNotas[nX][04]+aNotas[nX][05]+CRLF
 						EndIf
 					EndIf
-				freeObj(oNfe)
-				oNfe     := nil 
-				freeObj(oNfe)
-				oNfeDPEC := nil
-				delClassIntF()					
+					freeObj(oNfe)
+					oNfe     := nil
+					freeObj(oNfe)
+					oNfeDPEC := nil
+					delClassIntF()				
 				Next nx
 			EndDo
 
@@ -944,7 +967,12 @@ PRIVATE OFONT12N   := TFontEx():New(oDanfe,"Times New Roman",11,11,.T.,.T.,.F.)/
 PRIVATE oFont13N   := TFontEx():New(oDanfe,"Times New Roman",08,08,.T.,.T.,.F.)// 13 
 PRIVATE lUsaColab	  :=  UsaColaboracao("1")
 
-PrtDanfe(@oDanfe,oNfe,cCodAutSef,cModalidade,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,aNota,cMsgRet)
+	If RtcDanfNov() // NT 2026.010: leiaute novo a partir de MV_DNF2026
+		nMaxItem := MAXITEMN
+		PrtNewDnf(@oDanfe,oNfe,cCodAutSef,cModalidade,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,aNota,cMsgRet)
+	Else
+	PrtDanfe(@oDanfe,oNfe,cCodAutSef,cModalidade,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,aNota,cMsgRet)
+	EndIf
 
 freeObj(oFont10N)
 oFont10N := nil
@@ -1399,7 +1427,7 @@ If Type("oTransp:_Transporta")<>"U"
 	aTransp[04] := IIf(Type("oTransp:_VeicTransp:_Placa:TEXT")<>"U",oTransp:_VeicTransp:_Placa:TEXT,"")
 	aTransp[05] := IIf(Type("oTransp:_VeicTransp:_UF:TEXT")<>"U",oTransp:_VeicTransp:_UF:TEXT,"")
 	If Type("oTransp:_Transporta:_CNPJ:TEXT")<>"U"
-		aTransp[06] := Transform(oTransp:_Transporta:_CNPJ:TEXT,"@R! NN.NNN.NNN/NNNN-99")
+		aTransp[06] := Transform(oTransp:_Transporta:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
 	ElseIf Type("oTransp:_Transporta:_CPF:TEXT")<>"U"
 		aTransp[06] := Transform(oTransp:_Transporta:_CPF:TEXT,"@r 999.999.999-99")
 	EndIf
@@ -2789,7 +2817,7 @@ DanfeCab(oDanfe,nPosV,oNFe,oIdent,oEmitente,nFolha,nFolhas,cCodAutSef,oNfeDPEC,c
 //ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
 Do Case
 	Case Type("oDestino:_CNPJ")=="O"
-		cAux := TransForm(oDestino:_CNPJ:TEXT,"@R! NN.NNN.NNN/NNNN-99")
+		cAux := TransForm(oDestino:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
 	Case Type("oDestino:_CPF")=="O"
 		cAux := TransForm(oDestino:_CPF:TEXT,"@r 999.999.999-99")
 	OtherWise
@@ -2853,7 +2881,7 @@ oDanfe:SayAlign(nLine+260 - nAjustaDest,MAXBOXH-5,aHrEnt[01],oFont09:oFont, 40, 
 If valType(oEntrega)=="O"
 	Do Case
 		Case Type("oEntrega:_CNPJ")=="O"
-			cAux := TransForm(oEntrega:_CNPJ:TEXT,"@R! NN.NNN.NNN/NNNN-99")
+			cAux := TransForm(oEntrega:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
 		Case Type("oEntrega:_CPF")=="O"
 			cAux := TransForm(oEntrega:_CPF:TEXT,"@r 999.999.999-99")
 		OtherWise
@@ -2901,7 +2929,7 @@ EndIf
 If valType(oRetirada)=="O"
 	Do Case
 		Case Type("oRetirada:_CNPJ")=="O"
-			cAux := TransForm(oRetirada:_CNPJ:TEXT,"@R! NN.NNN.NNN/NNNN-99")
+			cAux := TransForm(oRetirada:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
 		Case Type("oRetirada:_CPF")=="O"
 			cAux := TransForm(oRetirada:_CPF:TEXT,"@r 999.999.999-99")
 		OtherWise
@@ -3717,13 +3745,13 @@ oDanfe:Box(nLine+042,602,nLine+088,MAXBOXH+70)
 oDanfe:Box(nLine+075,602,nLine+077,MAXBOXH+70)
 oDanfe:Box(nLine+077,602,nLine+110,MAXBOXH+70)
 oDanfe:Box(nLine+105,602,nLine+139,MAXBOXH+70)
-oDanfe:Say(nLine+097,nBaseTxt,TransForm(SubStr(oNF:_InfNfe:_ID:Text,4),"@r 9999 9999 9999 9999 9999 9999 9999 9999 9999 9999 9999"),oFont10N:oFont)
+oDanfe:Say(nLine+097,nBaseTxt,TransForm(SubStr(oNF:_InfNfe:_ID:Text,4),"@r XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX"),oFont10N:oFont)
 
 
 If nFolha >= 1
 	oDanfe:Say(nLine+087,nBaseTxt,"CHAVE DE ACESSO DA "+iif(lNFCE,"NFC-E","NF-E"),oFont09N:oFont)
 	nFontSize := 28
-	oDanfe:Code128C(nLine+072,nBaseTxt,SubStr(oNF:_InfNfe:_ID:Text,4), nFontSize )
+	Iif(tssAlpha(SubStr(oNF:_InfNfe:_ID:Text,4)),oDanfe:Code128b(nLine+072,nBaseTxt,SubStr(oNF:_InfNfe:_ID:Text,4), 18 ),oDanfe:Code128C(nLine+072,nBaseTxt,SubStr(oNF:_InfNfe:_ID:Text,4), nFontSize ))
 EndIf
 
 If !Empty(cCodAutDPEC) .And. (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"4" .And. !lUsaColab
@@ -3760,7 +3788,7 @@ If !Empty(cUF) .And. !Empty(cDataEmi) .And. !Empty(cTPEmis) .And. !Empty(cValIcm
 	If Type("oNF:_InfNfe:_DEST:_CNPJ:Text")<>"U"
 		cCNPJCPF := oNF:_InfNfe:_DEST:_CNPJ:Text
 		If cUf == "99"
-			cCNPJCPF := STRZERO(val(cCNPJCPF),14)
+			cCNPJCPF := PadL(alltrim(cCNPJCPF),14,"0")
 		EndIf
 	ElseIf Type("oNF:_INFNFE:_DEST:_CPF:Text")<>"U"
 		cCNPJCPF := oNF:_INFNFE:_DEST:_CPF:Text
@@ -3769,7 +3797,7 @@ If !Empty(cUF) .And. !Empty(cDataEmi) .And. !Empty(cTPEmis) .And. !Empty(cValIcm
 		cCNPJCPF := ""
 	EndIf
 	cChaveCont += cUF+cTPEmis+cCNPJCPF+cValIcm+cICMSp+cICMSs+cDataEmi
-	cChaveCont := cChaveCont+Modulo11(cChaveCont)
+	cChaveCont := cChaveCont+getDigVer(cChaveCont)
 EndIf
 
 If Empty(cChaveCont)
@@ -3791,16 +3819,9 @@ Endif
 
 // inicio do segundo codigo de barras ref. a transmissao CONTIGENCIA OFF LINE
 If !Empty(cChaveCont) .And. Empty(cCodAutDPEC) .And. !(Val(SubStr(oNF:_INFNFE:_IDE:_SERIE:TEXT,1,3)) >= 900)
-	If nFolha == 1
-		If !Empty(cChaveCont)
-			nFontSize := 28
-			oDanfe:Code128C(nLine+135,nBaseTxt,cChaveCont, nFontSize )
-		EndIf
-	Else
-		If !Empty(cChaveCont)
-			nFontSize := 28
-			oDanfe:Code128C(nLine+135,nBaseTxt,cChaveCont, nFontSize )
-		EndIf
+	If !Empty(cChaveCont)
+		nFontSize := 28
+		Iif(tssAlpha(cChaveCont),oDanfe:Code128b(nLine+135,nBaseTxt,cChaveCont, 18 ),oDanfe:Code128C(nLine+135,nBaseTxt,cChaveCont, nFontSize ))
 	EndIf
 EndIf
 
@@ -3825,7 +3846,7 @@ Endif
 If((oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"25")
 	oDanfe:Say(nLine+148,610,"DADOS DA "+iif(lNFCE,"NFC-E","NF-E"),oFont08N:oFont)
 Endif
-oDanfe:Say(nLine+158,610,IIF(!Empty(cCodAutDPEC),cCodAutDPEC+" "+AllTrim(IIF(!Empty(dDtReceb),ConvDate(DTOS(dDtReceb)),Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",ConvDate(oNF:_InfNfe:_IDE:_DHEMI:Text),ConvDate(oNF:_InfNfe:_IDE:_DEMI:Text))))+" "+AllTrim(cDtHrRecCab),IIF(!Empty(cCodAutSef) .And. ((Val(SubStr(oNF:_INFNFE:_IDE:_SERIE:TEXT,1,3)) >= 900).And.(oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"2") .Or. (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"1|6|7",cCodAutSef+" "+AllTrim(IIF(!Empty(dDtReceb),ConvDate(DTOS(dDtReceb)),Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",ConvDate(oNF:_InfNfe:_IDE:_DHEMI:Text),ConvDate(oNF:_InfNfe:_IDE:_DEMI:Text))))+" "+AllTrim(cDtHrRecCab),TransForm(cChaveCont,"@r 9999 9999 9999 9999 9999 9999 9999 9999 9999"))),oFont08:oFont)
+oDanfe:Say(nLine+158,610,IIF(!Empty(cCodAutDPEC),cCodAutDPEC+" "+AllTrim(IIF(!Empty(dDtReceb),ConvDate(DTOS(dDtReceb)),Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",ConvDate(oNF:_InfNfe:_IDE:_DHEMI:Text),ConvDate(oNF:_InfNfe:_IDE:_DEMI:Text))))+" "+AllTrim(cDtHrRecCab),IIF(!Empty(cCodAutSef) .And. ((Val(SubStr(oNF:_INFNFE:_IDE:_SERIE:TEXT,1,3)) >= 900).And.(oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"2") .Or. (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"1|6|7",cCodAutSef+" "+AllTrim(IIF(!Empty(dDtReceb),ConvDate(DTOS(dDtReceb)),Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",ConvDate(oNF:_InfNfe:_IDE:_DHEMI:Text),ConvDate(oNF:_InfNfe:_IDE:_DEMI:Text))))+" "+AllTrim(cDtHrRecCab),TransForm(cChaveCont,"@r XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX"))),oFont08:oFont)
 nFolha++
 
 //ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
@@ -3842,7 +3863,7 @@ oDanfe:Say(nLine+172 - nAjustaNat,612,"CNPJ/CPF",oFont08N:oFont)
 
 Do Case
 	Case Type("oEmitente:_CNPJ")=="O"
-		cAux := TransForm(oEmitente:_CNPJ:TEXT,"@R! NN.NNN.NNN/NNNN-99")
+		cAux := TransForm(oEmitente:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
 	Case Type("oEmitente:_CPF")=="O"
 		cAux := TransForm(oEmitente:_CPF:TEXT,"@r 999.999.999-99")
 	OtherWise
@@ -4485,7 +4506,7 @@ Static Function DanfeInfC(oDanfe,aMensagem,nBaseTxt,nBaseCol,nLine,nPosMsg, nFol
 		//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ												
 		if file(cLogoTotvs) .or. Resource2File ( cLogoTotvs, cStartPath+cLogoTotvs )
 			oDanfe:SayBitmap(MAXBOXV+1,752,cLogoTotvs,120,20)
-		endif	
+		endif
 	EndIf
 
 Return
@@ -4780,6 +4801,7 @@ Local cMsgNFE		:= ""
 Local cMsgRet		:= ""
 Local cURL			:= PadR(GetNewPar("MV_SPEDURL","http://localhost:8080/sped"),250)
 Local cCodStat		:= ""
+local cIdERP		:= ""
 Local dDtRecib		:= CToD("")
 Local nDtHrRec1		:= 0
 Local nX			:= 0
@@ -4810,7 +4832,7 @@ if !lUsacolab
 	aadd(aRetorno,{"","",aIdNfe[nZ][4]+aIdNfe[nZ][5],"","","",CToD(""),"","","",""})
 	
 	aadd(oWS:oWSNFEID:oWSNotas:oWSNFESID2,NFESBRA_NFESID2():New())
-	Atail(oWS:oWSNFEID:oWSNotas:oWSNFESID2):cID := aIdNfe[nZ][4]+aIdNfe[nZ][5]
+	Atail(oWS:oWSNFEID:oWSNotas:oWSNFESID2):cID := getIdTSS(aIdNfe[nZ][4]+aIdNfe[nZ][5], aIdNfe[nZ][4], aIdNfe[nZ][5], aIdNfe[nZ][6], aIdNfe[nZ][7], aIdNfe[nZ][2], /*cEspecie*/, /*lTransmissao*/, .T.)
 	
 	If oWS:RETORNANOTASNX()
 
@@ -4819,7 +4841,7 @@ if !lUsacolab
 				cRetorno        := oWs:oWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:oWSNFE:CXML
 				cProtocolo      := oWs:oWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:oWSNFE:CPROTOCOLO								
 				cDHRecbto  		:= oWs:oWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:oWSNFE:CXMLPROT
-				oNFeRet			:= XmlParser(cRetorno,"_",@cAviso,@cErro)
+				oNFeRet			:= TSSXmlParser(cRetorno,"_",@cAviso,@cErro)
 				cModTrans		:= IIf(ValAtrib("oNFeRet:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT") <> "U",IIf (!Empty("oNFeRet:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT"),oNFeRet:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT,1),1)
 				cCodStat		:= ""
 				If ValType(oWs:OWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:OWSDPEC)=="O"
@@ -4830,7 +4852,7 @@ if !lUsacolab
 	
 				//Tratamento para gravar a hora da transmissao da NFe
 				If !Empty(cProtocolo)
-					oDHRecbto		:= XmlParser(cDHRecbto,"","","")
+					oDHRecbto		:= TSSXmlParser(cDHRecbto,"","","")
 					cDtHrRec		:= IIf(ValAtrib("oDHRecbto:_ProtNFE:_INFPROT:_DHRECBTO:TEXT")<>"U",oDHRecbto:_ProtNFE:_INFPROT:_DHRECBTO:TEXT,"")
 					nDtHrRec1		:= RAT("T",cDtHrRec)
 					cMsgRet 		:= IIf(ValAtrib("oDHRecbto:_ProtNFE:_INFPROT:_XMSG:TEXT")<>"U",oDHRecbto:_ProtNFE:_INFPROT:_XMSG:TEXT,"")
@@ -4843,11 +4865,11 @@ if !lUsacolab
 					AtuSF2Hora(cDtHrRec1,aIdNFe[nZ][5]+aIdNFe[nZ][4]+aIdNFe[nZ][6]+aIdNFe[nZ][7])
 					
 				EndIf
+				cIdERP := getERPID(oWs:oWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:CID, "55")[1]
+				nY := aScan(aIdNfe,{|x| x[4]+x[5] == cIdERP})
 	
-				nY := aScan(aIdNfe,{|x| x[4]+x[5] == SubStr(oWs:oWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:CID,1,Len(x[4]+x[5]))})
-	
-				oWS:cIdInicial    := aIdNfe[nZ][4]+aIdNfe[nZ][5]
-				oWS:cIdFinal      := aIdNfe[nZ][4]+aIdNfe[nZ][5]
+				oWS:cIdInicial    := oWs:oWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:CID
+				oWS:cIdFinal      := oWs:oWSRETORNANOTASNXRESULT:OWSNOTAS:OWSNFES5[nX]:CID
 				If oWS:MONITORFAIXA()
 					nPos    := 0
 					aWsErro := {}
@@ -5167,7 +5189,7 @@ cAux	+=			'<xPais>BRASIL</xPais>'
 cAux 	+= 		'</enderDest>'
 cAux	+= '</dest>'
 
-oDestRet := XmlParser(cAux,"_","","")
+oDestRet := TSSXmlParser(cAux,"_","","")
 oDestRet := oDestRet:_dest
 
 Return oDestRet
@@ -5553,3 +5575,3692 @@ ELSE
 	endif
 ENDIF
 return aFaturas
+
+/*/{Protheus.doc} getIdTSS
+description
+@type function
+@version 12.1.2510
+@author fs.martinez
+@since 3/31/2026
+@return variant, return_description
+/*/
+static function getIdTSS(cID, cSerie, cDoc, cClifor, cLoja, cTipo, cEspecie, lTransmissao, lMonitor)
+	local cIDTSS 		:= ""
+
+	default cID 		:= ""
+	default cSerie 		:= ""
+	default cDoc 		:= ""
+	default cClifor 	:= ""
+	default cLoja 		:= ""
+	default cTipo 		:= "S"
+	default cEspecie	:= "SPED"
+	default lTransmissao:= .F.
+	default lMonitor	:= .F.
+	
+	cIDTSS := cID
+	if lspedTSSID == nil
+		lspedTSSID := existFunc("spedTSSID")
+	endIf
+	if lspedTSSID
+		cIDTSS := spedTSSID(cID, cSerie, cDoc, cClifor, cLoja, cTipo, cEspecie, "55", "NFE", lTransmissao, lMonitor)
+	endIf
+
+return cIDTSS
+
+/*/{Protheus.doc} getERPID
+Converte ID do TSS no ID para o ERP com serie e doc
+@type function
+@version 12.1.2510
+@author fs.martinez
+@since 4/30/2026
+@param cIDTSS, character, param_description
+@return variant, return_description
+/*/
+static function getERPID(cIDTSS, cModelo)
+	local aRet			:= {}
+	local cSerieERP 	:= ""
+	local cDocERP 		:= ""
+	local nSerTam		:= 3
+	local nDocTam		:= 9
+
+	if lgetErpId == nil
+		lgetErpId := tlpp.ffunc("totvs.protheus.backoffice.fiscal.tss.util.integration.getErpId")
+	endIf
+	if lgetErpId
+		aRet := totvs.protheus.backoffice.fiscal.tss.util.integration.getErpId(cIDTSS, cModelo)
+	else
+		//TODO: compatibilidade com legado - remover apos 12.1.2410 não tiver mais garantia estendida
+		cSerieERP	:= padr(subStr(cIDTSS, 1, nSerTam), nSerTam)
+		cDocERP		:= padr(allTrim(subStr(cIDTSS, nSerTam+1)), nDocTam)
+		aRet		:= {cSerieERP+cDocERP, cSerieERP, cDocERP}
+	endIf
+
+return aRet
+
+/*/{Protheus.doc} tssAlpha
+Função estática valida se uma string possui caractere alfanumérico
+@type function
+@version 1.0
+@author l.barbosa
+@since 7/2/2026
+@param cString, character, string a ser tratada
+@return variant, retorna se encontrou caractere alfanumérico verdadeiro ou falso
+/*/
+Static Function tssAlpha(cString)
+
+	Local nLoop			:= 0
+	Local lFind			:= .F.
+	default cString		:= ""
+
+	If !empty(cString)
+		For nLoop := 1 To Len(cString)
+			If IsAlpha(SubStr(cString, nLoop, 1))
+				lFind := .T.
+				Exit
+			EndIf
+		Next nLoop
+	EndIf
+
+Return lFind
+
+static function getDigVer(cChave)
+    local cRet      := ""
+    default cChave  := ""
+    
+    if existFunc("DigVerTSS")
+        cRet := DigVerTSS(cChave)
+    elseif !tssAlpha(cChave)
+        cRet := Modulo11(cChave)
+    else
+        LogMsg(FunName() , 23, 4, 1, "TSSDANFE", '', "A chave '" + cChave + "' possui caracteres alfanuméricos, o digito verificador incorreto. Será necessário a atualização do sistema (SPEDNFE.PRX) para a correta impressão do DANFE.")
+    endIf
+
+return cRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcImpLoc
+Imprime o quadro compacto de local de entrega ou de retirada (2 linhas de 15) do DANFE paisagem.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nTop, numeric, Linha superior do quadro
+@param nColIni, numeric, Coluna inicial do quadro
+@param nColFim, numeric, Coluna final do quadro
+@param cTitulo, character, Titulo_Quadro
+@param aLoc, array, Dados do local (7 bairro, 8 municipio, 9 UF, 10 IE, 11 CEP, 12 fone)
+@param cNome, character, Nome/razao social
+@param cEnd, character, Endereco
+@param cCnpj, character, CNPJ/CPF formatado
+@param oFont08, object, Fonte de conteudo
+@param oFont08N, object, Fonte de rotulo e titulo
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function RtcImpLoc(oDanfe,nTop,nColIni,nColFim,cTitulo,aLoc,cNome,cEnd,cCnpj,oFont08,oFont08N)
+Local nLarg  := nColFim - nColIni
+Local aRot1  := {"NOME/RAZÃO SOCIAL","CNPJ/CPF","INSCRIÇÃO ESTADUAL","CEP","FONE/FAX"}
+Local aPct1  := {0,.40,.58,.75,.85,1}
+Local aVal1  := {cNome,cCnpj,aLoc[10],aLoc[11],aLoc[12]}
+Local aRot2  := {"ENDEREÇO","BAIRRO/DISTRITO","MUNICIPIO","UF"}
+Local aPct2  := {0,.45,.70,.95,1}
+Local aVal2  := {cEnd,aLoc[7],aLoc[8],aLoc[9]}
+Local nX     := 0
+Local nIni   := 0
+Local nFim   := 0
+
+oDanfe:Say(nTop-2,nColIni+2,cTitulo,oFont08N:oFont)
+
+For nX := 1 To Len(aRot1)
+	nIni := nColIni + nLarg * aPct1[nX]
+	nFim := IIf(nX == Len(aRot1), nColFim, nColIni + nLarg * aPct1[nX+1])
+	oDanfe:Box(nTop,nIni,nTop+15,nFim)
+	oDanfe:Say(nTop+6,nIni+4,aRot1[nX],oFont08N:oFont)
+	oDanfe:Say(nTop+13,nIni+4,aVal1[nX],oFont08:oFont)
+Next nX
+
+For nX := 1 To Len(aRot2)
+	nIni := nColIni + nLarg * aPct2[nX]
+	nFim := IIf(nX == Len(aRot2), nColFim, nColIni + nLarg * aPct2[nX+1])
+	oDanfe:Box(nTop+15,nIni,nTop+30,nFim)
+	oDanfe:Say(nTop+21,nIni+4,aRot2[nX],oFont08N:oFont)
+	oDanfe:Say(nTop+28,nIni+4,aVal2[nX],oFont08:oFont)
+Next nX
+
+Return Nil
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcTagTxt
+Le o texto de uma tag percorrendo o caminho de nos com XmlChildEx. Em no repetido usa o primeiro elemento.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oNo, object, No inicial do XML
+@param aCaminho, array, Nomes dos nos a percorrer, com prefixo "_"
+@param lPres, logical, (Referencia) .T. quando a tag existe
+@return cTxt, character, AllTrim(:TEXT) da tag ou ""
+/*/
+//-------------------------------------------------------------------
+Static Function RtcTagTxt(oNo, aCaminho, lPres)
+
+    Local nX     := 0
+    Local oAtual := oNo
+    Local cTexto := ""
+
+    lPres := .F.
+
+    For nX := 1 To Len(aCaminho)
+        If ValType(oAtual) <> "O"
+            Return ""
+        EndIf
+        oAtual := XmlChildEx(oAtual, aCaminho[nX])
+        If ValType(oAtual) == "A"
+            If Len(oAtual) == 0
+                Return ""
+            EndIf
+            oAtual := oAtual[1]
+        EndIf
+    Next nX
+
+    If ValType(oAtual) <> "O"
+        Return ""
+    EndIf
+
+    If ValType(oAtual:TEXT) == "C"
+        cTexto := AllTrim(oAtual:TEXT)
+    EndIf
+    lPres := !Empty(cTexto)
+
+Return cTexto
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcSoDig
+Indica se o texto contem somente digitos. Texto vazio devolve .F.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTxt, character, Texto a tratar
+@return lSoDig, logical, .T. quando so ha digitos
+/*/
+//-------------------------------------------------------------------
+Static Function RtcSoDig(cTxt)
+
+    Local nX := 0
+
+    If ValType(cTxt) <> "C" .Or. Len(cTxt) == 0
+        Return .F.
+    EndIf
+
+    For nX := 1 To Len(cTxt)
+        If !(SubStr(cTxt, nX, 1) $ "0123456789")
+            Return .F.
+        EndIf
+    Next nX
+
+Return .T.
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcNumOk
+Valida decimal sem sinal, com no maximo um ponto e as faixas de casas informadas (monetario 13/0/2, aliquota 3/2/4, quantidade 11/0/4).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTxt, character, Texto a tratar
+@param nMaxInt, numeric, Maximo de digitos da parte inteira
+@param nMinDec, numeric, Minimo de casas decimais
+@param nMaxDec, numeric, Maximo de casas decimais
+@return lOk, logical, .T. quando o texto e um numero valido
+/*/
+//-------------------------------------------------------------------
+Static Function RtcNumOk(cTxt, nMaxInt, nMinDec, nMaxDec)
+
+    Local nPonto := 0
+    Local cInt   := ""
+    Local cDec   := ""
+
+    If ValType(cTxt) <> "C"
+        Return .F.
+    EndIf
+
+    nPonto := At(".", cTxt)
+    cInt   := IIf(nPonto > 0, Left(cTxt, nPonto - 1), cTxt)
+    cDec   := IIf(nPonto > 0, SubStr(cTxt, nPonto + 1), "")
+
+    If Len(cInt) == 0 .Or. Len(cInt) > nMaxInt
+        Return .F.
+    EndIf
+    If Len(cDec) < nMinDec .Or. Len(cDec) > nMaxDec
+        Return .F.
+    EndIf
+    If nPonto > 0 .And. Len(cDec) == 0
+        Return .F.
+    EndIf
+
+Return RtcSoDig(cInt) .And. (Len(cDec) == 0 .Or. RtcSoDig(cDec))
+
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcInt
+Parte inteira do texto numerico (antes do ponto).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTxt, character, Texto a tratar
+@return cInt, character, Parte inteira
+/*/
+//-------------------------------------------------------------------
+Static Function RtcInt(cTxt)
+
+    Local nPonto := At(".", cTxt)
+
+Return IIf(nPonto > 0, Left(cTxt, nPonto - 1), cTxt)
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcDec
+Parte decimal do texto numerico (depois do ponto); "" sem ponto.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTxt, character, Texto a tratar
+@return cDec, character, Parte decimal
+/*/
+//-------------------------------------------------------------------
+Static Function RtcDec(cTxt)
+
+    Local nPonto := At(".", cTxt)
+
+Return IIf(nPonto > 0, SubStr(cTxt, nPonto + 1), "")
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcMilhar
+Aplica o separador de milhar "." a parte inteira, sem zeros a esquerda ("0" quando so ha zeros).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cInt, character, Parte inteira, so digitos
+@return cRet, character, Parte inteira com separador de milhar
+/*/
+//-------------------------------------------------------------------
+Static Function RtcMilhar(cInt)
+
+    Local cRet := ""
+    Local nIni := 1
+    Local nX   := 0
+
+    Do While nIni < Len(cInt) .And. SubStr(cInt, nIni, 1) == "0"
+        nIni++
+    EndDo
+    cInt := SubStr(cInt, nIni)
+
+    For nX := Len(cInt) To 1 Step -1
+        cRet := SubStr(cInt, nX, 1) + cRet
+        If nX > 1 .And. Mod(Len(cInt) - nX + 1, 3) == 0
+            cRet := "." + cRet
+        EndIf
+    Next nX
+
+Return cRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcFmtVal
+Formata valor monetario do XML com milhar, virgula e 2 casas, sem Val(). Texto invalido devolve "".
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTag, character, Texto da tag do XML
+@param lOk, logical, (Referencia) .T. quando o texto e valido
+@return cFmt, character, Valor formatado ou ""
+/*/
+//-------------------------------------------------------------------
+Static Function RtcFmtVal(cTag, lOk)
+
+    lOk := RtcNumOk(cTag, 13, 0, 2)
+    If !lOk
+        Return ""
+    EndIf
+
+Return RtcMilhar(RtcInt(cTag)) + "," + PadR(RtcDec(cTag), 2, "0")
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcFmtQtd
+Formata quantidade do XML com milhar e virgula, preservando as casas decimais do XML.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTag, character, Texto da tag do XML
+@param lOk, logical, (Referencia) .T. quando o texto e valido
+@return cFmt, character, Quantidade formatada ou ""
+/*/
+//-------------------------------------------------------------------
+Static Function RtcFmtQtd(cTag, lOk)
+
+    lOk := RtcNumOk(cTag, 11, 0, 4)
+    If !lOk
+        Return ""
+    EndIf
+
+Return RtcMilhar(RtcInt(cTag)) + IIf(Empty(RtcDec(cTag)), "", "," + RtcDec(cTag))
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcFmtAliq
+Formata aliquota do XML trocando ponto por virgula, sem milhar, com "%".
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTag, character, Texto da tag do XML
+@param lOk, logical, (Referencia) .T. quando o texto e valido
+@return cFmt, character, Aliquota formatada ou ""
+/*/
+//-------------------------------------------------------------------
+Static Function RtcFmtAliq(cTag, lOk)
+
+    lOk := RtcNumOk(cTag, 3, 2, 4)
+    If !lOk
+        Return ""
+    EndIf
+
+Return StrTran(cTag, ".", ",") + "%"
+
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcAliqExib
+Aliquota exibida de IBS UF, IBS Mun ou CBS: gRed/pAliqEfet quando presente e numerica, senao a aliquota do proprio grupo. Nao e usada para o IS.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oGrp, object, Grupo gIBSUF, gIBSMun ou gCBS do item
+@param cTagAliq, character, Nome da tag de aliquota do grupo (ex.: "_PIBSUF")
+@return cAliq, character, Texto da aliquota ou "" quando o grupo nao existe
+/*/
+//-------------------------------------------------------------------
+Static Function RtcAliqExib(oGrp, cTagAliq)
+
+    Local lPres := .F.
+    Local cEfet := ""
+
+    If ValType(oGrp) <> "O"
+        Return ""
+    EndIf
+
+    cEfet := RtcTagTxt(oGrp, {"_GRED", "_PALIQEFET"}, @lPres)
+    If lPres .And. RtcNumOk(cEfet, 3, 2, 4)
+        Return cEfet
+    EndIf
+
+Return RtcTagTxt(oGrp, {cTagAliq}, @lPres)
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcDescCRT
+Descricao do Codigo de Regime Tributario (1 a 4). Vazio devolve ""; fora do dominio devolve o valor recebido.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cCRT, character, Conteudo da tag emit/CRT
+@return cDesc, character, Descricao do CRT
+/*/
+//-------------------------------------------------------------------
+Static Function RtcDescCRT(cCRT)
+
+    Local cCod := AllTrim(cCRT)
+
+    Do Case
+        Case cCod == "1"
+            Return "1 - SIMPLES NACIONAL"
+        Case cCod == "2"
+            Return "2 - SIMPLES NACIONAL - EXCESSO DE SUBLIMITE"
+        Case cCod == "3"
+            Return "3 - REGIME NORMAL"
+        Case cCod == "4"
+            Return "4 - SIMPLES NACIONAL - MEI"
+    EndCase
+
+Return cCod
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcImpCRT
+Imprime a Linha_CRT: caixa do Codigo do Regime Tributario e caixa vazia do Tipo de Regime de Apuracao do IBS e da CBS (altura 17 no retrato e 15 no paisagem).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nTop, numeric, Linha superior do quadro
+@param nColIni, numeric, Coluna inicial do quadro
+@param nColDiv, numeric, Coluna que separa as duas caixas da linha
+@param nColFim, numeric, Coluna final do quadro
+@param oEmitente, object, No emit do XML da NF-e
+@param lPaisagem, logical, .T. no DANFE paisagem (tssdanfeiii), .F. no retrato
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function RtcImpCRT(oDanfe, nTop, nColIni, nColDiv, nColFim, oEmitente, lPaisagem)
+
+    Local nBot   := nTop + IIf(lPaisagem, 15, 17)
+    Local nRot   := IIf(lPaisagem, 6, 7)
+    Local nCont  := IIf(lPaisagem, 13, 14)
+    Local cRotT  := "TIPO DE REGIME DE APURAÇÃO DO IBS E DA CBS"
+    Local cCRT   := ""
+    Local aRot   := {}
+    Local lPres  := .F.
+    Local nX     := 0
+
+    cCRT := RtcDescCRT(RtcTagTxt(oEmitente, {"_CRT"}, @lPres))
+
+    oDanfe:Box(nTop, nColIni, nBot, nColDiv)
+    oDanfe:Box(nTop, nColDiv, nBot, nColFim)
+    oDanfe:Say(nTop + nRot, nColIni + 2, "CÓDIGO DO REGIME TRIBUTÁRIO", oFont08N:oFont)
+    oDanfe:Say(nTop + nCont, nColIni + 2, cCRT, oFont08:oFont)
+
+    aRot := RtcDivLin(cRotT, nColFim - nColDiv - 4, 6, .T.)
+    For nX := 1 To Len(aRot)
+        oDanfe:Say(nTop + nRot + (nX - 1) * 7, nColDiv + 2, aRot[nX], oFont08N:oFont)
+    Next nX
+
+Return
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcImpQR
+Imprime o Quadro_QR_Code: moldura, titulo "QR CODE" e imagem de lado RTCQRLADO, sem texto auxiliar. Erro em QRCode e capturado por ErrorBlock + Begin Sequence: o quadro fica sem imagem e o DANFE continua.
+Posicao: FWMSPrinter:QRCode(nRow, nCol, cMsg, nSize) desenha a imagem com a borda INFERIOR em nRow. Confirmado em fontes padrao que posicionam o QR dentro de um Box: MNTR601 (caixa 100-550, QrCode(500, ..., 100)) e tssdanfcomii/TSSPrtDanfeCom:SetAssinante (caixa 845-1300, QRCode(1240, ..., 90)). Por isso nRow = topo da imagem + RTCQRLADO.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nTop, numeric, Linha superior do quadro
+@param nBottom, numeric, Linha inferior do quadro
+@param nColIni, numeric, Coluna inicial do quadro
+@param nColFim, numeric, Coluna final do quadro
+@param cQrCode, character, Conteudo do QR Code (infNFeSupl/qrCode)
+@param lPaisagem, logical, .T. no DANFE paisagem (tssdanfeiii), .F. no retrato
+@return lOk, logical, .T. quando a imagem foi desenhada
+/*/
+//-------------------------------------------------------------------
+Static Function RtcImpQR(oDanfe, nTop, nBottom, nColIni, nColFim, cQrCode, lPaisagem)
+
+    Local lOk     := .F.
+    Local bErro   := ErrorBlock({|e| Break(e)})
+    Local nTopImg := IIf(lPaisagem, 537, 733)
+    Local nColImg := IIf(lPaisagem, 718, 520)
+    Local nRowQR  := nTopImg + RTCQRLADO   // QRCode: nRow e a borda inferior da imagem
+
+    oDanfe:Box(nTop, nColIni, nBottom, nColFim)
+    oDanfe:Say(IIf(lPaisagem, 544, 729), nColIni + IIf(lPaisagem, 4, 2), "QR CODE", oFont08N:oFont)
+
+    Begin Sequence
+        oDanfe:QRCode(nRowQR, nColImg, cQrCode, RTCQRLADO)
+        lOk := .T.
+    Recover
+        lOk := .F.
+    End Sequence
+
+    ErrorBlock(bErro)
+
+Return lOk
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcImpLinTot
+Imprime uma linha de campos de largura igual, com rotulo em oFont08N e valor em oFont08 (valor vazio deixa so o rotulo).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nTop, numeric, Linha superior do quadro
+@param nColIni, numeric, Coluna inicial do quadro
+@param nColFim, numeric, Coluna final do quadro
+@param aCampos, array, Campos da linha, cada um {cRotulo, cValor}
+@param lPaisagem, logical, .T. no DANFE paisagem (tssdanfeiii), .F. no retrato
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function RtcImpLinTot(oDanfe, nTop, nColIni, nColFim, aCampos, lPaisagem)
+    Local nAlt  := Iif(lPaisagem, 15, 17)
+    Local nRot  := Iif(lPaisagem, 6, 7)
+    Local nCont := Iif(lPaisagem, 13, 15)
+    Local nLarg := (nColFim - nColIni) / Len(aCampos)
+    Local nCol  := 0
+    Local nX    := 0
+    For nX := 1 To Len(aCampos)
+        nCol := nColIni + (nX - 1) * nLarg
+        oDanfe:Box(nTop, nCol, nTop + nAlt, nCol + nLarg)
+        oDanfe:Say(nTop + nRot, nCol + 2, aCampos[nX][1], oFont08N:oFont)
+        If !Empty(aCampos[nX][2])
+            oDanfe:Say(nTop + nCont, nCol + 2, aCampos[nX][2], oFont08:oFont)
+        EndIf
+    Next nX
+Return
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcImpTotRTC
+Imprime os quadros "TOTAL DOS PRODUTOS E TOTAL DA NOTA", "TOTAL DO ICMS / IPI" e "TOTAL DO IBS / CBS / IS" a partir de nTop (faixa do titulo do primeiro quadro).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nTop, numeric, Topo da faixa do titulo do primeiro quadro
+@param nColIni, numeric, Coluna inicial do quadro
+@param nColFim, numeric, Coluna final do quadro
+@param aTotais, array, Totais de ICMS/IPI ja formatados (11 posicoes)
+@param aSimpNac, array, Base e valor do ICMS do Simples Nacional
+@param lImpSimpN, logical, Imprime o ICMS do Simples Nacional (MV_IMPSIMP)
+@param cMVCODREG, character, Conteudo do parametro MV_CODREG
+@param aTotRTC, array, Totais IBS/CBS/IS de RtcTotRTC (16 posicoes {cTexto, lInf})
+@param lPaisagem, logical, .T. no DANFE paisagem (tssdanfeiii), .F. no retrato
+@return nLin, numeric, Linha seguinte ao ultimo quadro
+/*/
+//-------------------------------------------------------------------
+Static Function RtcImpTotRTC(oDanfe, nTop, nColIni, nColFim, aTotais, aSimpNac, lImpSimpN, cMVCODREG, aTotRTC, lPaisagem)
+    Local nAlt   := Iif(lPaisagem, 15, 17)
+    Local nTit   := Iif(lPaisagem, 6, 7)
+    Local nFaixa := Iif(lPaisagem, 8, 9)
+    Local nLin   := nTop
+    Local cBase  := ""
+    Local cVlr   := ""
+    Local cOutr  := Iif(lPaisagem, "OUTRAS DESPESAS ACESSÓRIAS", "OUTRAS DESPESAS")
+    Local aRtc   := Array(16)
+    Local nX     := 0
+    For nX := 1 To 16
+        aRtc[nX] := ""
+        If ValType(aTotRTC) == "A" .And. Len(aTotRTC) >= nX .And. ValType(aTotRTC[nX]) == "A" .And. Len(aTotRTC[nX]) >= 1
+            aRtc[nX] := aTotRTC[nX][1]
+        EndIf
+    Next nX
+    If cMVCODREG $ "2|3"
+        cBase := aTotais[01]
+        cVlr  := aTotais[02]
+    ElseIf lImpSimpN
+        cBase := aSimpNac[01]
+        cVlr  := aSimpNac[02]
+    EndIf
+    //Total dos produtos e total da nota
+    oDanfe:Say(nLin + nTit, nColIni + 2, "TOTAL DOS PRODUTOS E TOTAL DA NOTA", oFont08N:oFont)
+    nLin += nFaixa
+    RtcImpLinTot(oDanfe, nLin, nColIni, nColFim, {{"VALOR TOTAL DOS PRODUTOS", aTotais[05]}, {"VALOR DO FRETE", aTotais[06]}, {"VALOR DO SEGURO", aTotais[07]}, {"DESCONTO", aTotais[08]}, {cOutr, aTotais[09]}}, lPaisagem)
+    nLin += nAlt
+    RtcImpLinTot(oDanfe, nLin, nColIni, nColFim, {{"VALOR TOTAL DA NOTA", aTotais[11]}}, lPaisagem)
+    nLin += nAlt
+    //Total do ICMS / IPI
+    oDanfe:Say(nLin + nTit, nColIni + 2, "TOTAL DO ICMS / IPI", oFont08N:oFont)
+    nLin += nFaixa
+    RtcImpLinTot(oDanfe, nLin, nColIni, nColFim, {{"BASE DE CÁLCULO DO ICMS", cBase}, {"VALOR DO ICMS", cVlr}, {"BASE DE CÁLCULO DO ICMS ST", aTotais[03]}, {"VALOR DO ICMS ST", aTotais[04]}, {"VALOR DO IPI", aTotais[10]}}, lPaisagem)
+    nLin += nAlt
+    RtcImpLinTot(oDanfe, nLin, nColIni, nColFim, {{"VALOR DO FCP", aRtc[09]}, {"VALOR DO FCP RETIDO POR ST", aRtc[10]}, {"VALOR DO DIFAL NA UF DE DESTINO", aRtc[11]}, {"VALOR DO FCP NA UF DE DESTINO", aRtc[12]}}, lPaisagem)
+    nLin += nAlt
+    RtcImpLinTot(oDanfe, nLin, nColIni, nColFim, {{"BC DO ICMS MONOFÁSICO", aRtc[13]}, {"VALOR DO ICMS MONOFÁSICO", aRtc[14]}, {"BC DO ICMS MONOFÁSICO POR RETENÇÃO", aRtc[15]}, {"VALOR DO ICMS MONOFÁSICO POR RETENÇÃO", aRtc[16]}}, lPaisagem)
+    nLin += nAlt
+    //Total do IBS / CBS / IS (sempre impresso)
+    oDanfe:Say(nLin + nTit, nColIni + 2, "TOTAL DO IBS / CBS / IS", oFont08N:oFont)
+    nLin += nFaixa
+    RtcImpLinTot(oDanfe, nLin, nColIni, nColFim, {{"VALOR DA CBS", aRtc[01]}, {"VALOR DO IBS UF", aRtc[02]}, {"VALOR DO IBS MUNICÍPIO", aRtc[03]}, {"VALOR DO IMPOSTO SELETIVO", aRtc[04]}}, lPaisagem)
+    nLin += nAlt
+    RtcImpLinTot(oDanfe, nLin, nColIni, nColFim, {{"VALOR DO IBS MONOFÁSICO", aRtc[05]}, {"VALOR DA CBS MONOFÁSICA", aRtc[06]}, {"VALOR DO IBS MONOFÁSICO POR RETENÇÃO", aRtc[07]}, {"VALOR DA CBS MONOFÁSICA POR RETENÇÃO", aRtc[08]}}, lPaisagem)
+    nLin += nAlt
+Return nLin
+
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcPar
+Par rotulo/valor: rotulo completado com pontos ate nTamRot, seguido do valor.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cRot, character, Rotulo
+@param cVal, character, Valor ja formatado
+@param nTamRot, numeric, Tamanho do rotulo com os pontos
+@return cPar, character, Texto do par
+/*/
+//-------------------------------------------------------------------
+Static Function RtcPar(cRot, cVal, nTamRot)
+
+Return PadR(cRot, nTamRot, ".") + cVal
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcLargTxt
+Largura estimada do texto em unidades da impressora (Times New Roman), por tabela fixa de larguras em em (maiuscula 0,70; minuscula 0,48; digito 0,50); negrito acrescenta 5%.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTxt, character, Texto a tratar
+@param nPt, numeric, Tamanho da fonte em pontos
+@param lNeg, logical, .T. para fonte em negrito
+@return nLarg, numeric, Largura estimada
+/*/
+//-------------------------------------------------------------------
+Static Function RtcLargTxt(cTxt, nPt, lNeg)
+
+    Local nEm  := nPt * 78 / 72
+    Local nTot := 0
+    Local nX   := 0
+    Local cCar := ""
+
+    For nX := 1 To Len(cTxt)
+        cCar := SubStr(cTxt, nX, 1)
+        Do Case
+            Case cCar $ "0123456789"
+                nTot += 0.50
+            Case cCar $ " .,"
+                nTot += 0.25
+            Case cCar $ "/-"
+                nTot += 0.30
+            Case cCar == "%"
+                nTot += 0.83
+            Case cCar <> Lower(cCar)
+                nTot += 0.70
+            Case cCar <> Upper(cCar)
+                nTot += 0.48
+            OtherWise
+                nTot += 0.60
+        EndCase
+    Next nX
+
+    nTot := nTot * nEm
+    If lNeg
+        nTot := nTot * 1.05
+    EndIf
+
+Return nTot
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcDivLin
+Divide o texto para caber na largura: inteiro se couber; senao no primeiro " / "; parte que ainda nao couber e cortada no maior prefixo que cabe.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cTxt, character, Texto a tratar
+@param nLarg, numeric, Largura disponivel
+@param nPt, numeric, Tamanho da fonte em pontos
+@param lNeg, logical, .T. para fonte em negrito
+@return aLin, array, Linhas resultantes (cada uma com ao menos um caractere)
+/*/
+//-------------------------------------------------------------------
+Static Function RtcDivLin(cTxt, nLarg, nPt, lNeg)
+
+    Local aRet   := {}
+    Local aPart  := {}
+    Local nPos   := 0
+    Local nP     := 0
+    Local nCorte := 0
+    Local cRest  := ""
+
+    If RtcLargTxt(cTxt, nPt, lNeg) <= nLarg
+        Return {cTxt}
+    EndIf
+
+    nPos := At(" / ", cTxt)
+    If nPos > 0
+        aAdd(aPart, SubStr(cTxt, 1, nPos - 1))
+        aAdd(aPart, SubStr(cTxt, nPos + 3))
+    Else
+        aAdd(aPart, cTxt)
+    EndIf
+
+    For nP := 1 To Len(aPart)
+        cRest := aPart[nP]
+        If Len(cRest) == 0
+            aAdd(aRet, "")
+        EndIf
+        While Len(cRest) > 0
+            If RtcLargTxt(cRest, nPt, lNeg) <= nLarg
+                aAdd(aRet, cRest)
+                cRest := ""
+            Else
+                nCorte := 1
+                While nCorte < Len(cRest) .And. RtcLargTxt(SubStr(cRest, 1, nCorte + 1), nPt, lNeg) <= nLarg
+                    nCorte++
+                EndDo
+                aAdd(aRet, SubStr(cRest, 1, nCorte))
+                cRest := SubStr(cRest, nCorte + 1)
+            EndIf
+        EndDo
+    Next nP
+
+Return aRet
+
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcQuebraMsg
+Quebra as mensagens de origem reproduzindo o laco legado While !Empty(cAux) / EspacoAt / SubStr. As nQtd1 primeiras linhas usam nTam1 e as demais nTam; cada mensagem comeca em linha nova e o negrito e preservado.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param aMsgOrig, array, Mensagens de origem {cTexto, lNegrito}
+@param nTam1, numeric, Caracteres por linha nas primeiras nQtd1 linhas
+@param nQtd1, numeric, Quantidade de linhas com nTam1
+@param nTam, numeric, Caracteres por linha nas demais
+@return aMsg, array, Linhas {cTexto, lNegrito}
+/*/
+//-------------------------------------------------------------------
+Static Function RtcQuebraMsg(aMsgOrig, nTam1, nQtd1, nTam)
+
+    Local aRet := {}
+    Local nX   := 0
+    Local nT   := 0
+    Local nE   := 0
+    Local cAux := ""
+
+    For nX := 1 To Len(aMsgOrig)
+        cAux := aMsgOrig[nX][1]
+        While !Empty(cAux)
+            nT := IIf(Len(aRet) < nQtd1, nTam1, nTam)
+            nE := EspacoAt(cAux, nT)
+            aadd(aRet, { SubStr(cAux, 1, IIf(nE > 1, nE - 1, nT)), aMsgOrig[nX][2] })
+            cAux := SubStr(cAux, IIf(nE > 1, nE, nT) + 1)
+        EndDo
+    Next nX
+
+Return aRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcTamLin1
+Caracteres por linha de mensagem na primeira folha com QR Code: Int(nMaxMenLin * nLr / nLa).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param nMaxMenLin, numeric, Caracteres por linha sem QR Code
+@param nLa, numeric, Largura do quadro sem QR Code
+@param nLr, numeric, Largura do quadro com QR Code
+@return nTam, numeric, Caracteres por linha
+/*/
+//-------------------------------------------------------------------
+Static Function RtcTamLin1(nMaxMenLin, nLa, nLr)
+
+Return Int(nMaxMenLin * nLr / nLa)
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcPagina
+Distribui os Bloco_Item pelas folhas. Separador "-" so entre blocos da mesma folha; bloco que nao cabe vai inteiro para a folha seguinte e o restante recebe linhas "B"; bloco maior que uma folha inteira comeca na folha corrente e continua.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param aBlocos, array, Blocos de RtcPilhas
+@param bCap, codeblock, Bloco {|nFolha| capacidade da folha em linhas}
+@return aItens, array, Linhas de 9 posicoes, tipo na posicao 9
+/*/
+//-------------------------------------------------------------------
+Static Function RtcPagina(aBlocos, bCap)
+
+    Local aItens  := {}
+    Local aBloco  := {}
+    Local nFolha  := 1
+    Local nCap    := Eval(bCap, 1)
+    Local nUsadas := 0
+    Local nPrec   := 0
+    Local nB      := 0
+    Local nL      := 0
+    Local nG      := 0
+    Local nFalta  := 0
+
+    For nB := 1 To Len(aBlocos)
+        aBloco := aBlocos[nB]
+        If Len(aBloco) == 0
+            Loop
+        EndIf
+
+        nPrec := Len(aBloco) + IIf(nUsadas > 0, 1, 0)
+        If nUsadas + nPrec > nCap .And. Len(aBloco) <= Eval(bCap, nFolha + 1)
+            // bloco inteiro na folha seguinte; completa a corrente com "B"
+            For nFalta := 1 To nCap - nUsadas
+                aadd(aItens, { "", "", "", "", "", "", "", "", "B" })
+            Next nFalta
+            nFolha++
+            nCap    := Eval(bCap, nFolha)
+            nUsadas := 0
+        EndIf
+
+        If nUsadas > 0
+            If nUsadas + 2 > nCap
+                // separador nao pode ficar no fim da folha
+                For nFalta := 1 To nCap - nUsadas
+                    aadd(aItens, { "", "", "", "", "", "", "", "", "B" })
+                Next nFalta
+                nFolha++
+                nCap    := Eval(bCap, nFolha)
+                nUsadas := 0
+            Else
+                aadd(aItens, { "", "", "", "", "", "", "", "", "-" })
+                nUsadas++
+            EndIf
+        EndIf
+
+        For nL := 1 To Len(aBloco)
+            nG := 0
+            While nUsadas >= nCap .And. nG < 1000
+                nFolha++
+                nCap    := Eval(bCap, nFolha)
+                nUsadas := 0
+                nG++
+            EndDo
+            aadd(aItens, aBloco[nL])
+            nUsadas++
+        Next nL
+    Next nB
+
+Return aItens
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcCapFolha
+Capacidade em linhas da folha, pela regra do laco de impressao: 1a folha nMaxItem; folha par com verso nMaxP3; senao nMaxP2 enquanto houver mensagens e nMaxP2F depois.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param nFolha, numeric, Numero da folha
+@param nMsgIni, numeric, Mensagens que restam depois da 1a folha
+@param lVerso, logical, Impressao frente e verso (MV_PAR05 == 1)
+@param nMaxItem, numeric, Capacidade da 1a folha
+@param nMsgPorFolha, numeric, Mensagens consumidas por folha que nao e verso
+@param nMaxP2, numeric, Capacidade com mensagens
+@param nMaxP2F, numeric, Capacidade sem mensagens
+@param nMaxP3, numeric, Capacidade da folha de verso
+@return nCap, numeric, Capacidade da folha
+/*/
+//-------------------------------------------------------------------
+Static Function RtcCapFolha(nFolha, nMsgIni, lVerso, nMaxItem, nMsgPorFolha, nMaxP2, nMaxP2F, nMaxP3)
+
+    Local nMsg := nMsgIni
+    Local nK   := 0
+
+    If nFolha <= 1
+        Return nMaxItem
+    EndIf
+
+    For nK := 2 To nFolha - 1
+        If !(lVerso .And. (nK % 2) == 0)
+            nMsg -= nMsgPorFolha
+        EndIf
+    Next nK
+
+    If lVerso .And. (nFolha % 2) == 0
+        Return nMaxP3
+    EndIf
+
+Return IIf(nMsg > 0, nMaxP2, nMaxP2F)
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcPilha8
+Textos, sem quebra por largura, das pilhas das colunas 2 a 8 de um item tipo "I". Usada por RtcTamCol8 (medida) e RtcPilhas (impressao).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param aDet, array, Elemento de aDetRTC
+@param cMVCODREG, character, Conteudo do parametro MV_CODREG
+@return aPil, array, 7 arrays de textos (colunas 2 a 8)
+/*/
+//-------------------------------------------------------------------
+Static Function RtcPilha8(aDet, cMVCODREG)
+
+    Local aIt   := {}
+    Local aSeg  := {}
+    Local aP2   := {}
+    Local aP3   := {}
+    Local aP4   := {}
+    Local aP5   := {}
+    Local aP6   := {}
+    Local aP7   := {}
+    Local aP8   := {}
+    Local nK    := 0
+    Local lSeg  := .F.
+
+    // aItRTC (posicao 22): 13 textos; ausente ou invalido vira nao informado
+    For nK := 1 To 13
+        aadd(aIt, "")
+    Next nK
+    If Len(aDet) >= 22 .And. ValType(aDet[22]) == "A"
+        For nK := 2 To Min(13, Len(aDet[22]))
+            If ValType(aDet[22][nK]) == "C"
+                aIt[nK] := aDet[22][nK]
+            EndIf
+        Next nK
+    EndIf
+
+    // 2a unidade de medida: {qTrib, uTrib, vUnTrib}
+    If Len(aDet) >= 19 .And. ValType(aDet[19]) == "A" .And. Len(aDet[19]) >= 3
+        aSeg := aDet[19]
+        lSeg := .T.
+    EndIf
+
+    aadd(aP2, RtcPar(IIf(cMVCODREG == "1", "CSOSN", "CST"), aDet[8], 7))
+    aadd(aP2, RtcPar("CFOP", aDet[9], 7))
+
+    aadd(aP3, aDet[10])
+    aadd(aP3, aDet[11])
+    aadd(aP4, aDet[12])
+    If lSeg
+        aadd(aP3, aSeg[1])
+        aadd(aP3, aSeg[2])
+        aadd(aP4, "")
+        aadd(aP4, aSeg[3])
+    EndIf
+
+    aadd(aP5, aDet[13])
+
+    aadd(aP6, RtcPar("ICMS", aDet[14], 11))
+    aadd(aP6, RtcPar("IBS / CBS", aIt[3], 11))
+    aadd(aP6, RtcPar("IS", aIt[10], 11))
+    aadd(aP6, RtcPar("IPI", aIt[13], 11))
+
+    aadd(aP7, RtcPar("ICMS", aDet[17], 9) + " / " + RtcPar("CBS", aIt[9], 9))
+    aadd(aP7, RtcPar("IBS UF", aIt[7], 9) + " / " + RtcPar("IPI", aDet[18], 9))
+    aadd(aP7, RtcPar("IBS MUN", aIt[8], 9) + " / " + RtcPar("IS", aIt[11], 9))
+
+    aadd(aP8, RtcPar("ICMS", aDet[15], 9) + " / " + RtcPar("CBS", aIt[6], 9))
+    aadd(aP8, RtcPar("IBS UF", aIt[4], 9) + " / " + RtcPar("IPI", aDet[16], 9))
+    aadd(aP8, RtcPar("IBS MUN", aIt[5], 9) + " / " + RtcPar("IS", aIt[12], 9))
+
+Return {aP2, aP3, aP4, aP5, aP6, aP7, aP8}
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcTamCol8
+Larguras das 8 colunas do Quadro_Itens: colunas 2 a 8 pelo maior texto + 4, limitado por aMax; a coluna 1 recebe o restante.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param aDetRTC, array, Itens da nota, um elemento de 22 posicoes por item
+@param nLargQuadro, numeric, Largura total do quadro (603 ou 798)
+@param lPaisagem, logical, .T. no DANFE paisagem (tssdanfeiii), .F. no retrato
+@return aW, array, Larguras das 8 colunas
+/*/
+//-------------------------------------------------------------------
+Static Function RtcTamCol8(aDetRTC, nLargQuadro, lPaisagem)
+
+    Local aMax  := IIf(lPaisagem, {0, 62, 60, 65, 65, 110, 120, 150}, {0, 52, 50, 52, 52, 85, 95, 115})
+    Local aCab  := {"", "CSOSN / CFOP", "QTD / UN", "VLR UNIT", "VLR TOTAL", "BASES DE CÁLCULO", "ALÍQUOTAS", "VALOR DOS TRIBUTOS"}
+    Local nPt   := IIf(lPaisagem, 7, 6)
+    Local aW    := {0, 0, 0, 0, 0, 0, 0, 0}
+    Local aMaiW := {0, 0, 0, 0, 0, 0, 0, 0}
+    Local aPil  := {}
+    Local nD    := 0
+    Local nC    := 0
+    Local nK    := 0
+    Local nL    := 0
+    Local nSoma := 0
+
+    For nC := 2 To 8
+        aMaiW[nC] := RtcLargTxt(aCab[nC], nPt, .T.)
+    Next nC
+
+    For nD := 1 To Len(aDetRTC)
+        If aDetRTC[nD][1] == "I"
+            aPil := RtcPilha8(aDetRTC[nD], "1")
+            For nC := 2 To 8
+                For nK := 1 To Len(aPil[nC - 1])
+                    nL := RtcLargTxt(aPil[nC - 1][nK], nPt, .F.)
+                    If nL > aMaiW[nC]
+                        aMaiW[nC] := nL
+                    EndIf
+                Next nK
+            Next nC
+        EndIf
+    Next nD
+
+    For nC := 2 To 8
+        nL := Int(aMaiW[nC]) + IIf(aMaiW[nC] > Int(aMaiW[nC]), 1, 0) + 4
+        aW[nC] := Min(aMax[nC], nL)
+        nSoma += aW[nC]
+    Next nC
+
+    aW[1] := nLargQuadro - nSoma
+
+Return aW
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcPilhas
+Um Bloco_Item por elemento de aDetRTC no formato de aItens: coluna 1 com codigo, descricao, Codigo ONU, infAdProd e NCM/cClassTrib; colunas 2 a 8 com os pares rotulo/valor de cada tributo, quebrados pela largura da coluna. Tipo "S" vira bloco de 1 linha com o SUB-TOTAL.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param aDetRTC, array, Itens da nota, um elemento de 22 posicoes por item
+@param aTamCol, array, Larguras das 8 colunas do Quadro_Itens
+@param nMaxDes, numeric, Caracteres por linha da coluna 1
+@param cMVCODREG, character, Conteudo do parametro MV_CODREG
+@param nPt, numeric, Tamanho da fonte em pontos
+@return aBlocos, array, Blocos de linhas de 9 posicoes
+/*/
+//-------------------------------------------------------------------
+Static Function RtcPilhas(aDetRTC, aTamCol, nMaxDes, cMVCODREG, nPt)
+
+    Local aBlocos := {}
+    Local aBloco  := {}
+    Local aDet    := {}
+    Local aCol1   := {}
+    Local aTxt    := {}
+    Local aPil    := {}
+    Local aOut    := {}
+    Local aPart   := {}
+    Local aRow    := {}
+    Local cTxt    := ""
+    Local cNcm    := ""
+    Local cClas   := ""
+    Local nTam    := Max(1, nMaxDes)
+    Local nD      := 0
+    Local nC      := 0
+    Local nT      := 0
+    Local nK      := 0
+    Local nLin    := 0
+
+    For nD := 1 To Len(aDetRTC)
+        aDet   := aDetRTC[nD]
+        aBloco := {}
+
+        If aDet[1] == "S"
+            aadd(aBloco, {{"SUB-TOTAL", .F.}, "", "", "", aDet[13], "", "", "", "S"})
+            aadd(aBlocos, aBloco)
+            Loop
+        EndIf
+
+        // Coluna 1
+        aCol1 := {}
+        cClas := ""
+        If Len(aDet) >= 22 .And. ValType(aDet[22]) == "A" .And. Len(aDet[22]) >= 2 .And. ValType(aDet[22][2]) == "C"
+            cClas := aDet[22][2]
+        EndIf
+        cNcm := ""
+        If !Empty(aDet[7]) .Or. !Empty(cClas)
+            cNcm := "NCM " + AllTrim(aDet[7]) + IIf(!Empty(cClas), "  cClassTrib " + cClas, "")
+        EndIf
+        aTxt := {{AllTrim(aDet[3]) + " - " + aDet[4], .F.}, {aDet[5], .T.}, {aDet[6], .F.}, {cNcm, .F.}}
+        For nT := 1 To Len(aTxt)
+            cTxt := aTxt[nT][1]
+            While Len(cTxt) > 0
+                aadd(aCol1, {SubStr(cTxt, 1, nTam), aTxt[nT][2]})
+                cTxt := SubStr(cTxt, nTam + 1)
+            EndDo
+        Next nT
+
+        // Colunas 2 a 8
+        aPil := RtcPilha8(aDet, cMVCODREG)
+        For nC := 1 To 7
+            aOut := {}
+            For nT := 1 To Len(aPil[nC])
+                aPart := RtcDivLin(aPil[nC][nT], aTamCol[nC + 1] - 4, nPt, .F.)
+                For nK := 1 To Len(aPart)
+                    aadd(aOut, aPart[nK])
+                Next nK
+            Next nT
+            aPil[nC] := aOut
+        Next nC
+
+        nLin := Len(aCol1)
+        For nC := 1 To 7
+            nLin := Max(nLin, Len(aPil[nC]))
+        Next nC
+
+        For nK := 1 To nLin
+            aRow := {IIf(nK <= Len(aCol1), aCol1[nK], {"", .F.})}
+            For nC := 1 To 7
+                aadd(aRow, IIf(nK <= Len(aPil[nC]), aPil[nC][nK], ""))
+            Next nC
+            aadd(aRow, "I")
+            aadd(aBloco, aRow)
+        Next nK
+
+        aadd(aBlocos, aBloco)
+    Next nD
+
+Return aBlocos
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcSubTotMG
+Totaliza por CFOP conforme RICMS-MG (somente lUf_MG): ordena por CFOP + sequencia e insere um elemento tipo "S" a cada quebra de CFOP e ao final. Nao soma IBS, CBS nem IS.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param aDetRTC, array, Elementos tipo "I" na ordem do laco For nZ (MV_ITDESC)
+@return aRet, array, aDetRTC ordenado, com os elementos tipo "S"
+/*/
+//-------------------------------------------------------------------
+Static Function RtcSubTotMG(aDetRTC)
+
+Local aRet      := {}
+Local aOrd      := {}
+Local cCfop     := ""
+Local cCfopAnt  := ""
+Local nSubTotal := 0
+Local nX        := 0
+
+If Len(aDetRTC) == 0
+Return aDetRTC
+EndIf
+
+aOrd     := aSort( aClone(aDetRTC),,, { |x,y| x[9]+x[21] < y[9]+y[21] } )
+cCfop    := aOrd[1][9]
+cCfopAnt := aOrd[1][9]
+
+For nX := 1 To Len(aOrd)
+If aOrd[nX][9] <> cCfop
+aadd(aRet, RtcElemSubTot(cCfop, nSubTotal))
+cCfop     := aOrd[nX][9]
+nSubTotal := 0
+EndIf
+aadd(aRet, aOrd[nX])
+nSubTotal += aOrd[nX][20]
+Next nX
+
+If cCfopAnt <> cCfop .And. nSubTotal > 0
+aadd(aRet, RtcElemSubTot(cCfop, nSubTotal))
+EndIf
+
+Return aRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcElemSubTot
+Monta o elemento tipo "S" (SUB-TOTAL por CFOP) no formato de aDetRTC, com o valor formatado pela mascara de D2_TOTAL na posicao 13.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param cCfop, character, CFOP do grupo
+@param nSubTotal, numeric, Soma de nVTotal do grupo
+@return aSub, array, Elemento de 22 posicoes tipo "S"
+/*/
+//-------------------------------------------------------------------
+Static Function RtcElemSubTot(cCfop, nSubTotal)
+
+Local aSub := Array(22)
+
+aFill(aSub, "")
+aSub[01] := "S"
+aSub[02] := 0
+aSub[09] := cCfop
+aSub[13] := AllTrim(TransForm(nSubTotal,TM(nSubTotal,TamSX3("D2_TOTAL")[1],TamSX3("D2_TOTAL")[2])))
+aSub[19] := {}
+aSub[20] := nSubTotal
+aSub[21] := ""
+aSub[22] := {}
+
+Return aSub
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcTotRTC
+Le os totais IBS/CBS/IS e os campos condicionados de ICMSTot. Indices 05 a 08 (gMono) so sao lidos quando o grupo existe; 13 e 15 sao quantidades.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oTotal, object, No infNFe/total
+@return aTot, array, 16 posicoes {cTexto, lInf}
+/*/
+//-------------------------------------------------------------------
+Static Function RtcTotRTC(oTotal)
+
+    Local aRet  := {}
+    Local aCam  := {}
+    Local oIBS  := Nil
+    Local lMono := .F.
+    Local lPres := .F.
+    Local lOk   := .F.
+    Local cTxt  := ""
+    Local cFmt  := ""
+    Local nX    := 0
+
+    For nX := 1 To 16
+        aadd(aRet, {"", .F.})
+    Next nX
+
+    If ValType(oTotal) <> "O"
+        Return aRet
+    EndIf
+
+    aadd(aCam, {"_IBSCBSTOT", "_GCBS", "_VCBS"})
+    aadd(aCam, {"_IBSCBSTOT", "_GIBS", "_GIBSUF", "_VIBSUF"})
+    aadd(aCam, {"_IBSCBSTOT", "_GIBS", "_GIBSMUN", "_VIBSMUN"})
+    aadd(aCam, {"_ISTOT", "_VIS"})
+    aadd(aCam, {"_IBSCBSTOT", "_GMONO", "_VIBSMONO"})
+    aadd(aCam, {"_IBSCBSTOT", "_GMONO", "_VCBSMONO"})
+    aadd(aCam, {"_IBSCBSTOT", "_GMONO", "_VIBSMONORETEN"})
+    aadd(aCam, {"_IBSCBSTOT", "_GMONO", "_VCBSMONORETEN"})
+    aadd(aCam, {"_ICMSTOT", "_VFCP"})
+    aadd(aCam, {"_ICMSTOT", "_VFCPST"})
+    aadd(aCam, {"_ICMSTOT", "_VICMSUFDEST"})
+    aadd(aCam, {"_ICMSTOT", "_VFCPUFDEST"})
+    aadd(aCam, {"_ICMSTOT", "_QBCMONO"})
+    aadd(aCam, {"_ICMSTOT", "_VICMSMONO"})
+    aadd(aCam, {"_ICMSTOT", "_QBCMONORETEN"})
+    aadd(aCam, {"_ICMSTOT", "_VICMSMONORETEN"})
+
+    oIBS := XmlChildEx(oTotal, "_IBSCBSTOT")
+    If ValType(oIBS) == "A"
+        oIBS := IIf(Len(oIBS) > 0, oIBS[1], Nil)
+    EndIf
+    If ValType(oIBS) == "O"
+        lMono := ValType(XmlChildEx(oIBS, "_GMONO")) $ "OA"
+    EndIf
+
+    For nX := 1 To 16
+        If nX >= 5 .And. nX <= 8 .And. !lMono
+            Loop
+        EndIf
+        cTxt := RtcTagTxt(oTotal, aCam[nX], @lPres)
+        If lPres
+            If nX == 13 .Or. nX == 15
+                cFmt := RtcFmtQtd(cTxt, @lOk)
+            Else
+                cFmt := RtcFmtVal(cTxt, @lOk)
+            EndIf
+            If lOk
+                aRet[nX] := {cFmt, .T.}
+            EndIf
+        EndIf
+    Next nX
+
+Return aRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcItemRTC
+Le os tributos novos de um unico det (IBS UF, IBS Mun, CBS, IS e base do IPI), ja formatados. Nao acessa outro det.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDetItem, object, No det do item
+@param nItemPad, numeric, Numero do item usado se o atributo nItem faltar
+@return aIt, array, 13 posicoes: nItem, cClassTrib, bases, valores e aliquotas de IBS UF, IBS Mun, CBS e IS, base do IPI
+/*/
+//-------------------------------------------------------------------
+Static Function RtcItemRTC(oDetItem, nItemPad)
+
+    Local aIt    := {}
+    Local aCamV  := {}
+    Local aPath  := {"_IMPOSTO", "_IBSCBS", "_GIBSCBS"}
+    Local oG     := oDetItem
+    Local oUF    := Nil
+    Local oMun   := Nil
+    Local oCBS   := Nil
+    Local lPres  := .F.
+    Local lOk    := .F.
+    Local cTxt   := ""
+    Local cFmt   := ""
+    Local nX     := 0
+
+    For nX := 1 To 13
+        aadd(aIt, "")
+    Next nX
+    aIt[1] := nItemPad
+
+    If ValType(oDetItem) <> "O"
+        Return aIt
+    EndIf
+
+    cTxt := RtcTagTxt(oDetItem, {"_NITEM"}, @lPres)
+    If lPres .And. RtcSoDig(cTxt) .And. Val(cTxt) > 0
+        aIt[1] := Val(cTxt)
+    EndIf
+
+    aIt[2] := RtcTagTxt(oDetItem, {"_IMPOSTO", "_IBSCBS", "_CCLASSTRIB"}, @lPres)
+
+    aadd(aCamV, {3,  {"_IMPOSTO", "_IBSCBS", "_GIBSCBS", "_VBC"}})
+    aadd(aCamV, {4,  {"_IMPOSTO", "_IBSCBS", "_GIBSCBS", "_GIBSUF", "_VIBSUF"}})
+    aadd(aCamV, {5,  {"_IMPOSTO", "_IBSCBS", "_GIBSCBS", "_GIBSMUN", "_VIBSMUN"}})
+    aadd(aCamV, {6,  {"_IMPOSTO", "_IBSCBS", "_GIBSCBS", "_GCBS", "_VCBS"}})
+    aadd(aCamV, {10, {"_IMPOSTO", "_IS", "_VBCIS"}})
+    aadd(aCamV, {12, {"_IMPOSTO", "_IS", "_VIS"}})
+    aadd(aCamV, {13, {"_IMPOSTO", "_IPI", "_IPITRIB", "_VBC"}})
+
+    For nX := 1 To Len(aCamV)
+        cTxt := RtcTagTxt(oDetItem, aCamV[nX][2], @lPres)
+        If lPres
+            cFmt := RtcFmtVal(cTxt, @lOk)
+            If lOk
+                aIt[aCamV[nX][1]] := cFmt
+            EndIf
+        EndIf
+    Next nX
+
+    cTxt := RtcTagTxt(oDetItem, {"_IMPOSTO", "_IS", "_PIS"}, @lPres)
+    If lPres
+        cFmt := RtcFmtAliq(cTxt, @lOk)
+        If lOk
+            aIt[11] := cFmt
+        EndIf
+    EndIf
+
+    For nX := 1 To Len(aPath)
+        If ValType(oG) <> "O"
+            Exit
+        EndIf
+        oG := XmlChildEx(oG, aPath[nX])
+        If ValType(oG) == "A"
+            oG := IIf(Len(oG) > 0, oG[1], Nil)
+        EndIf
+    Next nX
+
+    If ValType(oG) == "O"
+        oUF  := XmlChildEx(oG, "_GIBSUF")
+        oMun := XmlChildEx(oG, "_GIBSMUN")
+        oCBS := XmlChildEx(oG, "_GCBS")
+        If ValType(oUF) == "A"
+            oUF := IIf(Len(oUF) > 0, oUF[1], Nil)
+        EndIf
+        If ValType(oMun) == "A"
+            oMun := IIf(Len(oMun) > 0, oMun[1], Nil)
+        EndIf
+        If ValType(oCBS) == "A"
+            oCBS := IIf(Len(oCBS) > 0, oCBS[1], Nil)
+        EndIf
+
+        cTxt := RtcAliqExib(oUF, "_PIBSUF")
+        cFmt := RtcFmtAliq(cTxt, @lOk)
+        If lOk
+            aIt[7] := cFmt
+        EndIf
+        cTxt := RtcAliqExib(oMun, "_PIBSMUN")
+        cFmt := RtcFmtAliq(cTxt, @lOk)
+        If lOk
+            aIt[8] := cFmt
+        EndIf
+        cTxt := RtcAliqExib(oCBS, "_PCBS")
+        cFmt := RtcFmtAliq(cTxt, @lOk)
+        If lOk
+            aIt[9] := cFmt
+        EndIf
+    EndIf
+
+Return aIt
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcQRTxt
+Texto de infNFeSupl/qrCode; "" quando ausente, vazio, so espacos ou com mais de 600 caracteres.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oNF, object, No NFe
+@return cQr, character, Texto do QR Code ou ""
+/*/
+//-------------------------------------------------------------------
+Static Function RtcQRTxt(oNF)
+
+    Local lPres := .F.
+    Local cQr   := ""
+
+    If ValType(oNF) <> "O"
+        Return ""
+    EndIf
+
+    cQr := RtcTagTxt(oNF, {"_INFNFESUPL", "_QRCODE"}, @lPres)
+    If !lPres .Or. Len(cQr) > 600
+        Return ""
+    EndIf
+
+Return cQr
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcCabIt
+Imprime a moldura e o cabecalho das 8 colunas do Quadro_Itens em oFont07N ("CSOSN / CFOP" quando MV_CODREG == "1").
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nTop, numeric, Linha superior do quadro
+@param nBottom, numeric, Linha inferior do quadro
+@param nColIni, numeric, Coluna inicial do quadro
+@param aTamCol, array, Larguras das 8 colunas do Quadro_Itens
+@param cMVCODREG, character, Conteudo do parametro MV_CODREG
+@param lPaisagem, logical, .T. no DANFE paisagem (tssdanfeiii), .F. no retrato
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function RtcCabIt(oDanfe, nTop, nBottom, nColIni, aTamCol, cMVCODREG, lPaisagem)
+
+    Local aCab    := {"DESCRIÇÃO DO PRODUTO / SERVIÇO", IIf(cMVCODREG == "1", "CSOSN / CFOP", "CST / CFOP"), "QTD / UN", "VLR UNIT", "VLR TOTAL", "BASES DE CÁLCULO", "ALÍQUOTAS", "VALOR DOS TRIBUTOS"}
+    Local nAltCab := IIf(lPaisagem, 11, 12)
+    Local nCol    := nColIni
+    Local nX      := 0
+
+    For nX := 1 To 8
+        oDanfe:Box(nTop, nCol, nBottom, nCol + aTamCol[nX])
+        oDanfe:Box(nTop, nCol, nTop + nAltCab, nCol + aTamCol[nX])
+        oDanfe:Say(nTop + 8, nCol + 2, aCab[nX], oFont07N:oFont)
+        nCol += aTamCol[nX]
+    Next nX
+
+Return
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcImpLinIt
+Imprime uma Linha_Item: tipo "-" separador pontilhado, "B" nada, demais os 8 textos em oFont07 (coluna 1 em oFont07N quando marcada, como o Codigo ONU).
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nLinha, numeric, Linha de base do texto
+@param aAux, array, Transposicao de aItens (aAux[1][coluna][linha])
+@param nY, numeric, Indice da linha em aAux
+@param nColIni, numeric, Coluna inicial do quadro
+@param aTamCol, array, Larguras das 8 colunas do Quadro_Itens
+@param lPaisagem, logical, .T. no DANFE paisagem (tssdanfeiii), .F. no retrato
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function RtcImpLinIt(oDanfe, nLinha, aAux, nY, nColIni, aTamCol, lPaisagem)
+
+    Local cTipo  := aAux[1][9][nY]
+    Local nCol   := nColIni
+    Local nLarg  := 0
+    Local nQtd   := 0
+    Local cTxt   := ""
+    Local nX     := 0
+
+    If cTipo == "B"
+        Return
+    EndIf
+
+    If cTipo == "-"
+        For nX := 1 To 8
+            nLarg += aTamCol[nX]
+        Next nX
+        If oDanfe:nDevice == 2
+            nQtd := Int(155 * nLarg / 603)
+            oDanfe:Say(nLinha, nColIni, Replicate("- ", nQtd), oFont07:oFont)
+        Else
+            nQtd := Int(150 * nLarg / 603)
+            oDanfe:Say(nLinha, nColIni, Replicate("- ", nQtd), oFont08:oFont)
+        EndIf
+        Return
+    EndIf
+
+    cTxt := aAux[1][1][nY][1]
+    If !Empty(cTxt)
+        oDanfe:Say(nLinha, nCol + 2, cTxt, IIf(aAux[1][1][nY][2], oFont07N:oFont, oFont07:oFont))
+    EndIf
+    nCol += aTamCol[1]
+
+    For nX := 2 To 8
+        cTxt := aAux[1][nX][nY]
+        If ValType(cTxt) == "C" .And. !Empty(cTxt)
+            oDanfe:Say(nLinha, nCol + 2, cTxt, oFont07:oFont)
+        EndIf
+        nCol += aTamCol[nX]
+    Next nX
+
+Return
+
+
+
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} PrtNewDnf
+Leiaute da NT 2026.010, usado quando dDataBase >= MV_DNF2026 (ver RtcDanfNov). Contem somente os ajustes do novo leiaute.
+A funcao PrtDanfe permanece como no fonte original e atende o leiaute anterior.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param oNFE, object, Mesmo parametro da funcao original
+@param cCodAutSef, character, Mesmo parametro da funcao original
+@param cModalidade, character, Mesmo parametro da funcao original
+@param oNfeDPEC, object, Mesmo parametro da funcao original
+@param cCodAutDPEC, character, Mesmo parametro da funcao original
+@param cDtHrRecCab, character, Mesmo parametro da funcao original
+@param dDtReceb, date, Mesmo parametro da funcao original
+@param aNota, array, Mesmo parametro da funcao original
+@param cMsgRet, character, Mesmo parametro da funcao original
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function PrtNewDnf(oDanfe,oNFE,cCodAutSef,cModalidade,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,aNota,cMsgRet)
+
+
+Local aTamCol       := {} // Array que conterá o tamanho das colunas dos produtos/serviços.
+Local aSimpNac		:= {}  
+Local aSitTrib      := {}
+Local aSitSN        := {}
+Local aTransp       := {}
+Local aDest         := {}
+Local aHrEnt        := {}
+Local aFaturas      := {}
+Local aItens        := {}
+Local aISSQN        := {}
+Local aTotais       := {}
+Local aAux          := {}
+Local aUF           := {}
+Local aMensagem     := {}
+Local aEspVol       := {}
+Local aEspecie      := {}
+Local aIndImp       := {}
+Local aIndAux       := {}
+Local aCodONU		:= {}
+Local aAreaSB5      := {}
+Local aAreaDY3 		:= {}
+Local aMensONU		:= {}
+                           
+Local nPosV         := 0
+Local nSnBaseIcm	:= 0
+Local nSnValIcm		:= 0
+Local nDetImp		:= 0
+Local nS			:= 0
+Local nX            := 0
+Local nY            := 0
+Local nL            := 0
+Local nFolha        := 1
+Local nFolhas       := 0
+Local nBaseICM      := 0
+Local nValICM       := 0
+Local nValIPI       := 0
+Local nPICM         := 0
+Local nPIPI         := 0
+Local nFaturas      := 0
+Local nVTotal       := 0
+Local nQtd          := 0
+Local nVUnit        := 0
+Local nVolume	    := 0
+Local nLenVol
+Local nLenDet
+Local nLenSit
+Local nLenItens     := 0
+Local nLenMensagens := 0
+Local nColuna       := 0
+Local nE            := 0
+Local nMaxDes       := MAXITEMC
+Local nTamB5Cod		:= 0
+Local nMsg			:= 0
+local nPosOnu		:= 0
+
+//Local nPerDesc      := 0
+Local nZ            := 0
+
+Local cAux          := ""
+Local cSitTrib      := ""
+Local cMVCODREG     := Alltrim( SuperGetMV("MV_CODREG", ," ") )
+Local cGuarda       := "" 
+Local cEsp          := ""
+Local cXJust		:= ""
+Local cDhCont		:= ""
+Local cMensONU		:= ""
+Local cCodOnu		:= ""
+
+Local lPreview      := .F.
+Local lFlag         := .T.
+Local lImpAnfav     := GetNewPar("MV_IMPANF",.F.) 
+Local lImpInfAd     := GetNewPar("MV_IMPADIC",.F.)
+Local lConverte     := GetNewPar("MV_CONVERT",.F.)
+Local lImpSimpN		:= GetNewPar("MV_IMPSIMP",.F.)
+Local lMv_ItDesc    := Iif( GetNewPar("MV_ITDESC","N")=="S", .T., .F. )
+Local lNFori2       := .T.
+Local lEntIpiDev   	:= GetNewPar("MV_EIPIDEV",.F.) /*Apenas para nota de entrada de Devolução de ipi. .T.-Séra destacado no cabeçalho + inf.compl/.F.-Será destacado apenas em inf.compl*/
+Local lVerso		:= .F. // Impressão de DANFE no verso?
+
+Local aAuxCom 		:= {}    	
+Local cUnTrib		:= ""
+Local nQtdTrib		:= 0
+Local nVUnitTrib	:= 0
+
+local aMsgRet 		:= {}
+
+// RCIMS de MG
+Local lUf_MG		:= ( SuperGetMv("MV_ESTADO") $ "MG" )	// Criado esta variavel para atender o RICMS de MG para totalizar por CFOP
+Local nSequencia	:= 0
+Local aItensAux     := {}
+Local aArray		:= {}
+Local aRetirada     := {}
+Local aEntrega      := {}
+
+local cMarca		:= ""
+local cNumeracao	:= ""
+local aMarca		:= {}
+local aNumeracao	:= {}
+
+local lSpedCodOnu	:= existFunc("SpedCodOnu") .and. allTrim(superGetMv("MV_NONUINF",,"0")) == "1" 
+local lInfAdProd	:= .F.
+Local lFat853		:= .F.
+
+Local aTotRTC       := {}   // NT 2026.010: totais IBS/CBS/IS e campos condicionados de ICMSTot
+Local aDetRTC       := {}   // NT 2026.010: dados de cada item antes da quebra em linhas
+Local aBlocos       := {}   // NT 2026.010: blocos indivisiveis de itens
+Local aMsgOrig      := {}   // NT 2026.010: mensagens de origem, antes da quebra
+Local cQrCode       := ""   // NT 2026.010: conteudo do QR Code (infNFeSupl/qrCode)
+Local lQRCode       := .F.
+Local nTamLin1      := 0
+Local bCap          := Nil
+
+Default cDtHrRecCab := ""
+Default dDtReceb    := CToD("")
+
+Private lNFCE 		:= Substr(oNFe:_NFe:_InfNfe:_ID:Text,24,2) == "65"
+Private aInfNf      := {}
+
+Private oDPEC       := oNfeDPEC
+Private oNF         := oNFe:_NFe
+Private oEmitente   := oNF:_InfNfe:_Emit
+Private oIdent      := oNF:_InfNfe:_IDE
+Private oDestino    := IIf(Type("oNF:_InfNfe:_Dest")=="U",Nil,oNF:_InfNfe:_Dest)
+Private oTotal      := oNF:_InfNfe:_Total
+Private oTransp     := oNF:_InfNfe:_Transp
+Private oDet        := oNF:_InfNfe:_Det
+Private oFatura     := IIf(Type("oNF:_InfNfe:_Cobr")=="U",Nil,oNF:_InfNfe:_Cobr)
+Private oImposto
+Private oEntrega	:= IIf(Type("oNF:_InfNfe:_Entrega") =="U",Nil,oNF:_InfNfe:_Entrega)
+Private oRetirada	:= IIf(Type("oNF:_InfNfe:_Retirada")=="U",Nil,oNF:_InfNfe:_Retirada)
+
+Private nPrivate    := 0
+Private nPrivate2   := 0
+Private nXAux	    := 0
+
+Private lArt488MG   := .F.
+Private lArt274SP   := .F.  
+
+Private nAjustaImp    := 0
+Private nAjustaRet    := 0
+Private nAjustaEnt    := 0
+Private nAjustaFat    := 0
+Private nAjustaVt     := 0
+Private nAjustaPro    := 0
+Private nAjustaDad    := 0
+Private nAjustaDest   := 0
+Private nAjustaISSQN  := 0
+Private nAjustaNat    := 0
+
+oBrush      := TBrush():New( , CLR_BLACK )
+
+IF oFatura<>Nil .AND. type("oNF:_InfNfe:_Cobr:_Dup") <> "U"
+	IF ValType(oNF:_InfNfe:_Cobr:_Dup)=="A"
+		nFaturas := Len(oNF:_InfNfe:_Cobr:_Dup)
+	ELSE
+		nFaturas := 1
+	ENDIF
+ELSEIF oFatura<>Nil .AND. type("oNF:_INFNFE:_PAG:_DETPAG:_INDPAG:TEXT") <> "U" .and. oNF:_INFNFE:_PAG:_DETPAG:_INDPAG:TEXT == '0'
+	nFaturas 	:= 1
+	lFat853		:= .T.
+ENDIF
+
+oDet 		:= IIf(ValType(oDet)=="O",{oDet},oDet)
+
+// Popula as variaveis
+if(valType(oEntrega)=="O" ) .And. ( valType(oRetirada)=="O") // Entrega e retirada
+	
+    nAjustaNat   := 0
+    nAjustaEnt   := 81
+	nAjustaRet   := 162
+	nAjustaFat   := 38
+	nAjustaImp   := 38
+    nAjustaVt    := 38
+	nAjustaISSQN := 38
+	nAjustaPro   := 38
+    nAjustaDad   := 20
+    nAjustaDest  := 0
+	nMaxItem     := 4
+
+ElseIF( valType(oEntrega)=="O" ) .And. ( valType(oRetirada)=="U") // Entrega
+
+	nAjustaNat   := 0
+    nAjustaEnt   := 81
+	nAjustaFat   := 38
+    nAjustaImp   := 38
+    nAjustaVt    := 38
+    nAjustaISSQN := 38
+	nAjustaPro   := 38
+	nAjustaDad   := 13
+	nAjustaDest  := 0
+	nMAXITEM     := 4
+
+ElseIF( valType(oEntrega)=="U" ) .And. ( valType(oRetirada)=="O") // Retirada
+
+	nAjustaNat   := 0
+	nAjustaRet   := 81
+	nAjustaFat   := 38
+    nAjustaImp   := 38
+    nAjustaVt    := 38
+    nAjustaISSQN := 38
+	nAjustaPro   := 38
+	nAjustaDad   := 13
+	nAjustaDest  := 0
+	nMAXITEM     := 4
+
+EndIf
+
+If ( valType(oRetirada)=="O" )
+	aRetirada := {IIF(Type("oRetirada:_xNome")=="U","",oRetirada:_xNome:Text),;   
+    IIF(Type("oRetirada:_CNPJ")=="U","",oRetirada:_CNPJ:Text),;
+    IIF(Type("oRetirada:_CPF")=="U","",oRetirada:_CPF:Text),;
+    IIF(Type("oRetirada:_xLgr")=="U","",oRetirada:_xLgr:Text),;
+    IIF(Type("oRetirada:_nro")=="U","",oRetirada:_nro:Text),;
+    IIF(Type("oRetirada:_xCpl")=="U","",oRetirada:_xCpl:Text),;
+    IIF(Type("oRetirada:_xBairro")=="U","",oRetirada:_xBairro:Text),;
+    IIF(Type("oRetirada:_xMun")=="U","",oRetirada:_xMun:Text),;
+    IIF(Type("oRetirada:_UF")=="U","",oRetirada:_UF:Text),;
+	IIF(Type("oRetirada:_IE")=="U","",oRetirada:_IE:Text),;
+	IIF(Type("oRetirada:_CEP")=="U","",oRetirada:_CEP:Text),;
+	IIF(Type("oRetirada:_FONE")=="U","",oRetirada:_Fone:Text),;
+	""}
+endIf
+
+If ( valType(oEntrega)=="O" )
+	aEntrega := {IIF(Type("oEntrega:_xNome")=="U","",oEntrega:_xNome:Text),;   
+    IIF(Type("oEntrega:_CNPJ")=="U","",oEntrega:_CNPJ:Text),;
+    IIF(Type("oEntrega:_CPF")=="U","",oEntrega:_CPF:Text),;
+    IIF(Type("oEntrega:_xLgr")=="U","",oEntrega:_xLgr:Text),;
+    IIF(Type("oEntrega:_nro")=="U","",oEntrega:_nro:Text),;
+    IIF(Type("oEntrega:_xCpl")=="U","",oEntrega:_xCpl:Text),;
+    IIF(Type("oEntrega:_xBairro")=="U","",oEntrega:_xBairro:Text),;
+    IIF(Type("oEntrega:_xMun")=="U","",oEntrega:_xMun:Text),;
+    IIF(Type("oEntrega:_UF")=="U","",oEntrega:_UF:Text),;
+	IIF(Type("oEntrega:_IE")=="U","",oEntrega:_IE:Text),;
+	IIF(Type("oEntrega:_CEP")=="U","",oEntrega:_CEP:Text),;
+	IIF(Type("oEntrega:_FONE")=="U","",oEntrega:_Fone:Text),;
+	""}
+endIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Carrega as variaveis de impressao                                       ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aadd(aSitTrib,"00")
+aadd(aSitTrib,"02")
+aadd(aSitTrib,"10")
+aadd(aSitTrib,"15")
+aadd(aSitTrib,"20")
+aadd(aSitTrib,"30")
+aadd(aSitTrib,"40")
+aadd(aSitTrib,"41")
+aadd(aSitTrib,"50")
+aadd(aSitTrib,"51")
+aadd(aSitTrib,"53")
+aadd(aSitTrib,"60")
+aadd(aSitTrib,"61")
+aadd(aSitTrib,"70")
+aadd(aSitTrib,"90")
+aadd(aSitTrib,"PART")
+
+aadd(aSitSN,"101")
+aadd(aSitSN,"102")
+aadd(aSitSN,"201")
+aadd(aSitSN,"202")
+aadd(aSitSN,"500")
+aadd(aSitSN,"900")
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro Destinatario                                                     ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+
+//Impressao DANFE A4 no PDV NFC-e
+if lNFCE .AND. (oDestino == Nil .or. type("oDestino:_EnderDest") == "U")
+	oDestino := MontaNfcDest(oDestino)
+endif
+
+aDest := {MontaEnd(oDestino:_EnderDest),;
+NoChar(oDestino:_EnderDest:_XBairro:Text,lConverte),;
+IIF(Type("oDestino:_EnderDest:_Cep")=="U","",Transform(oDestino:_EnderDest:_Cep:Text,"@r 99999-999")),;
+IIF(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",IIF(Type("oIdent:_DHSaiEnt")=="U","",oIdent:_DHSaiEnt:Text),IIF(Type("oIdent:_DSaiEnt")=="U","",oIdent:_DSaiEnt:Text)),;
+oDestino:_EnderDest:_XMun:Text,;
+IIF(Type("oDestino:_EnderDest:_fone")=="U","",oDestino:_EnderDest:_fone:Text),;
+oDestino:_EnderDest:_UF:Text,;
+IIF(Type("oDestino:_IE")=="U","",oDestino:_IE:Text),;
+""}
+
+If oNF:_INFNFE:_VERSAO:TEXT >= "3.10"
+	aadd(aHrEnt,IIF(Type("oIdent:_dhSaiEnt")=="U","",SubStr(oIdent:_dhSaiEnt:TEXT,12,8)))
+Else
+	If Type("oIdent:_DSaiEnt")<>"U" .And. Type("oIdent:_HSaiEnt:Text")<>"U"
+		aAdd(aHrEnt,oIdent:_HSaiEnt:Text)
+	Else
+		aAdd(aHrEnt,"")
+	EndIf	
+EndIf
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Calculo do Imposto                                                      ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aTotais := {"","","","","","","","","","",""}
+aTotais[01] := Transform(Val(oTotal:_ICMSTOT:_vBC:TEXT),		"@e 9,999,999,999,999.99")
+aTotais[02] := Transform(Val(oTotal:_ICMSTOT:_vICMS:TEXT),		"@e 999,999,999,999.99")
+aTotais[03] := Transform(Val(oTotal:_ICMSTOT:_vBCST:TEXT),		"@e 9,999,999,999,999.99")
+aTotais[04] := Transform(Val(oTotal:_ICMSTOT:_vST:TEXT),		"@e 999,999,999,999.99")
+aTotais[05] := Transform(Val(oTotal:_ICMSTOT:_vProd:TEXT),		"@e 9,999,999,999,999.99")
+aTotais[06] := Transform(Val(oTotal:_ICMSTOT:_vFrete:TEXT),		"@e 999,999,999,999.99")
+aTotais[07] := Transform(Val(oTotal:_ICMSTOT:_vSeg:TEXT), 		"@e 999,999,999,999.99")
+aTotais[08] := Transform(Val(oTotal:_ICMSTOT:_vDesc:TEXT),		"@e 999,999,999,999.99")
+aTotais[09] := Transform(Val(oTotal:_ICMSTOT:_vOutro:TEXT),		"@e 999,999,999,999.99")
+
+If ( MV_PAR04 == 1 )
+	dbSelectArea("SF1")
+	dbSetOrder(1)
+	If MsSeek(xFilial("SF1")+aNota[5]+aNota[4]+aNota[6]+aNota[7]) .And. SF1->(FieldPos("F1_FIMP"))<>0
+		If SF1->F1_TIPO <> "D"
+		  	aTotais[10] := 	Transform(Val(oTotal:_ICMSTOT:_vIPI:TEXT),"@e 9,999,999,999,999.99")
+		ElseIf SF1->F1_TIPO == "D" .and. lEntIpiDev
+			aTotais[10] := 	Transform(Val(oTotal:_ICMSTOT:_vIPI:TEXT),"@e 9,999,999,999,999.99")
+		Else	
+			aTotais[10] := "0,00"
+		EndIf        
+		MsUnlock()
+		DbSkip()
+	EndIf
+Else
+	aTotais[10] := 	Transform(Val(oTotal:_ICMSTOT:_vIPI:TEXT),"@e 9,999,999,999,999.99")
+EndIf
+
+aTotais[11] := 	Transform(Val(oTotal:_ICMSTOT:_vNF:TEXT),		"@e 9,999,999,999,999.99")
+
+aTotRTC := RtcTotRTC(oTotal)
+cQrCode := RtcQRTxt(oNF)
+lQRCode := !Empty(cQrCode)
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Impressão da Base de Calculo e ICMS nos campo Proprios do ICMS quando optante pelo Simples Nacional    ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+ 
+If lImpSimpN   
+
+	nDetImp := Len(oDet)
+	nS := nDetImp 
+	aSimpNac := {"",""}
+
+	    if Type("oDet["+Alltrim(Str(nS))+"]:_IMPOSTO:_ICMS:_ICMSSN101:_VCREDICMSSN:TEXT") <> "U"
+	    	SF3->(dbSetOrder(5))
+	
+			if SF3->(MsSeek(xFilial("SF3")+aNota[4]+aNota[5]))
+				while SF3->(!eof()) .and. ( SF3->F3_SERIE + SF3->F3_NFISCAL  == aNota[4] + aNota[5] )
+					nSnBaseIcm += (SF3->F3_BASEICM)
+					nSnValIcm  += (SF3->F3_VALICM)
+					SF3->(dbSkip())
+				end 
+		   	endif
+		    		    	
+	    elseif Type("oDet["+Alltrim(Str(nS))+"]:_IMPOSTO:_ICMS:_ICMSSN900:_VCREDICMSSN:TEXT") <> "U"
+			nS:= 0	    
+	    	For nS := 1 To nDetImp 
+	    		If ValAtrib("oDet["+Alltrim(Str(nS))+"]:_IMPOSTO:_ICMS:_ICMSSN900:_VBC:TEXT") <> "U"
+	 				nSnBaseIcm += Val(oDet[nS]:_IMPOSTO:_ICMS:_ICMSSN900:_VBC:TEXT)
+				EndIf			
+				If ValAtrib("oDet["+Alltrim(Str(nS))+"]:_IMPOSTO:_ICMS:_ICMSSN900:_VCREDICMSSN:TEXT") <> "U"
+					nSnValIcm  += Val(oDet[nS]:_IMPOSTO:_ICMS:_ICMSSN900:_VCREDICMSSN:TEXT)
+				EndIf
+			Next nS
+			
+	    endif
+    	    
+	   	aSimpNac[01] := Transform((nSnBaseIcm),"@e 9,999,999,999,999.99")
+		aSimpNac[02] := Transform((nSnValIcm),"@e 9,999,999,999,999.99")
+    
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro Faturas                                                          ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+If nFaturas > 0
+	aFaturas := Fatura(oFatura,nFaturas,lFat853)
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro transportadora                                                   ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aTransp := {"","0","","","","","","","","","","","","","",""}
+
+If Type("oTransp:_ModFrete")<>"U"
+	aTransp[02] := IIF(Type("oTransp:_ModFrete:TEXT")<>"U",oTransp:_ModFrete:TEXT,"0")
+EndIf
+If Type("oTransp:_Transporta")<>"U"
+	aTransp[01] := IIf(Type("oTransp:_Transporta:_xNome:TEXT")<>"U",NoChar(oTransp:_Transporta:_xNome:TEXT,lConverte),"")
+	//	aTransp[02] := IIF(Type("oTransp:_ModFrete:TEXT")<>"U",oTransp:_ModFrete:TEXT,"0")
+	aTransp[03] := IIf(Type("oTransp:_VeicTransp:_RNTC")=="U","",oTransp:_VeicTransp:_RNTC:TEXT)
+	aTransp[04] := IIf(Type("oTransp:_VeicTransp:_Placa:TEXT")<>"U",oTransp:_VeicTransp:_Placa:TEXT,"")
+	aTransp[05] := IIf(Type("oTransp:_VeicTransp:_UF:TEXT")<>"U",oTransp:_VeicTransp:_UF:TEXT,"")
+	If Type("oTransp:_Transporta:_CNPJ:TEXT")<>"U"
+		aTransp[06] := Transform(oTransp:_Transporta:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
+	ElseIf Type("oTransp:_Transporta:_CPF:TEXT")<>"U"
+		aTransp[06] := Transform(oTransp:_Transporta:_CPF:TEXT,"@r 999.999.999-99")
+	EndIf
+	aTransp[07] := IIf(Type("oTransp:_Transporta:_xEnder:TEXT")<>"U",NoChar(oTransp:_Transporta:_xEnder:TEXT,lConverte),"")
+	aTransp[08] := IIf(Type("oTransp:_Transporta:_xMun:TEXT")<>"U",oTransp:_Transporta:_xMun:TEXT,"")
+	aTransp[09] := IIf(Type("oTransp:_Transporta:_UF:TEXT")<>"U",oTransp:_Transporta:_UF:TEXT,"")
+	aTransp[10] := IIf(Type("oTransp:_Transporta:_IE:TEXT")<>"U",oTransp:_Transporta:_IE:TEXT,"")
+ElseIf Type("oTransp:_VEICTRANSP")<>"U"
+	aTransp[03] := IIf(Type("oTransp:_VeicTransp:_RNTC")=="U","",oTransp:_VeicTransp:_RNTC:TEXT)
+	aTransp[04] := IIf(Type("oTransp:_VeicTransp:_Placa:TEXT")<>"U",oTransp:_VeicTransp:_Placa:TEXT,"")
+	aTransp[05] := IIf(Type("oTransp:_VeicTransp:_UF:TEXT")<>"U",oTransp:_VeicTransp:_UF:TEXT,"")
+EndIf
+If Type("oTransp:_Vol")<>"U"
+	If ValType(oTransp:_Vol) == "A"
+		nX := nPrivate
+		cMarca := ""
+		aMarca := {}
+		cNumeracao := ""
+		aNumeracao := {}
+		nLenVol := Len(oTransp:_Vol)
+		For nX := 1 to nLenVol
+			nXAux := nX
+			nVolume += IIF(!ValAtrib("oTransp:_Vol[nXAux]:_QVOL:TEXT")=="U",Val(oTransp:_Vol[nXAux]:_QVOL:TEXT),0)
+			if !ValAtrib("oTransp:_Vol[nXAux]:_MARCA:TEXT") == "U" .and. !empty(oTransp:_Vol[nXAux]:_MARCA:TEXT)
+				if aScan( aMarca, { |X| X == oTransp:_Vol[nXAux]:_MARCA:TEXT}) == 0 
+					aAdd( aMarca, oTransp:_Vol[nXAux]:_MARCA:TEXT )
+				endif
+			endif
+			if !ValAtrib("oTransp:_Vol[nXAux]:_nVOL:TEXT") == "U" .and. !empty(oTransp:_Vol[nXAux]:_nVOL:TEXT)
+				if aScan( aNumeracao, { |X| X == oTransp:_Vol[nXAux]:_nVOL:TEXT } ) == 0
+					aAdd( aNumeracao, oTransp:_Vol[nXAux]:_nVOL:TEXT )
+				endif
+			endif
+		Next nX
+
+		if len(aMarca) == 1
+			cMarca := aMarca[1]
+		elseif len(aMarca) > 1
+			cMarca := "Diversos"
+		endif
+		aSize(aMarca,0)
+		if len(aNumeracao) == 1
+			cNumeracao := aNumeracao[1]
+		elseif len(aNumeracao) > 1
+			cNumeracao := "Diversos"
+		endif
+		aSize(aNumeracao,0)
+
+		if Type("oTransp:_Vol:_Marca") == "U" 
+			cMarca := NoChar(cMarca,lConverte)
+		else
+			cMarca := NoChar(oTransp:_Vol:_Marca:TEXT,lConverte)
+		endif
+
+		if !Type("oTransp:_Vol:_nVol:TEXT") == "U"
+			cNumeracao := oTransp:_Vol:_nVol:TEXT
+		endif
+
+		aTransp[11]	:= AllTrim(str(nVolume))
+		aTransp[12]	:= IIf(Type("oTransp:_Vol:_Esp")=="U","Diversos","")
+		aTransp[13] := cMarca
+		aTransp[14] := cNumeracao
+		If  Type("oTransp:_Vol[1]:_PesoB") <>"U"
+			aTransp[15] := alltrim(oTransp:_Vol[1]:_PesoB:TEXT)
+		EndIf
+		If Type("oTransp:_Vol[1]:_PesoL") <>"U"
+			aTransp[16] := alltrim(oTransp:_Vol[1]:_PesoL:TEXT)
+		EndIf
+	Else
+		aTransp[11] := IIf(Type("oTransp:_Vol:_qVol:TEXT")<>"U",oTransp:_Vol:_qVol:TEXT,"")
+		aTransp[12] := IIf(Type("oTransp:_Vol:_Esp")=="U","",oTransp:_Vol:_Esp:TEXT)
+		aTransp[13] := IIf(Type("oTransp:_Vol:_Marca")=="U","",NoChar(oTransp:_Vol:_Marca:TEXT,lConverte))
+		aTransp[14] := IIf(Type("oTransp:_Vol:_nVol:TEXT")<>"U",oTransp:_Vol:_nVol:TEXT,"")
+		aTransp[15] := IIf(Type("oTransp:_Vol:_PesoB:TEXT")<>"U",oTransp:_Vol:_PesoB:TEXT,"")
+		aTransp[16] := IIf(Type("oTransp:_Vol:_PesoL:TEXT")<>"U",oTransp:_Vol:_PesoL:TEXT,"")
+	EndIf
+	aTransp[13] := SubStr( aTransp[13], 1, 20)
+	aTransp[14] := SubStr( aTransp[14], 1, 20)
+	aTransp[15] := strTRan(aTransp[15],".",",")
+	aTransp[16] := strTRan(aTransp[16],".",",")
+EndIf
+
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Volumes / Especie Nota de Saida                                         ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ 
+If(MV_PAR04==2) .And. Empty(aTransp[12])
+	If (SF2->(FieldPos("F2_ESPECI1")) <>0 .And. !Empty( SF2->(FieldGet(FieldPos( "F2_ESPECI1" )))  )) .Or.;
+	   (SF2->(FieldPos("F2_ESPECI2")) <>0 .And. !Empty( SF2->(FieldGet(FieldPos( "F2_ESPECI2" )))  )) .Or.;
+	   (SF2->(FieldPos("F2_ESPECI3")) <>0 .And. !Empty( SF2->(FieldGet(FieldPos( "F2_ESPECI3" )))  )) .Or.; 
+	   (SF2->(FieldPos("F2_ESPECI4")) <>0 .And. !Empty( SF2->(FieldGet(FieldPos( "F2_ESPECI4" )))  ))
+
+	   	aEspecie := {}   
+		aadd(aEspecie,SF2->F2_ESPECI1)
+		aadd(aEspecie,SF2->F2_ESPECI2)
+		aadd(aEspecie,SF2->F2_ESPECI3)
+		aadd(aEspecie,SF2->F2_ESPECI4)
+        
+		cEsp := ""
+		nx 	 := 0 
+		For nE := 1 To Len(aEspecie)
+			If !Empty(aEspecie[nE])
+				nx ++   
+				cEsp := aEspecie[nE]
+			EndIf
+		Next 
+		
+		cGuarda := ""
+		If nx > 1
+			cGuarda := "Diversos"
+		Else
+			cGuarda := cEsp
+		EndIf
+		
+		If !Empty(cGuarda)
+		  	aadd(aEspVol,{cGuarda,Iif(SF2->F2_PLIQUI>0,str(SF2->F2_PLIQUI),""),Iif(SF2->F2_PBRUTO>0, str(SF2->F2_PBRUTO),"")})
+		Else
+			/*
+			//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ1
+			//³Aqui seguindo a mesma regra da criação da TAG de Volumes no xml  ³
+			//³ caso não esteja preenchida nenhuma das especies de Volume não se³
+			//³ envia as informações de volume.                   				³
+			//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ1
+			*/
+			aadd(aEspVol,{cGuarda,"",""}) 
+		Endif 
+	Else
+		aadd(aEspVol,{cGuarda,"",""})
+	EndIf
+EndIf
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Especie Nota de Entrada                                                 ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+If(MV_PAR04==1) .And. Empty(aTransp[12])   
+	dbSelectArea("SF1")
+	dbSetOrder(1)
+	If MsSeek(xFilial("SF1")+aNota[5]+aNota[4]+aNota[6]+aNota[7])
+     
+		If (SF1->(FieldPos("F1_ESPECI1")) <>0 .And. !Empty( SF1->(FieldGet(FieldPos( "F1_ESPECI1" )))  )) .Or.;
+			(SF1->(FieldPos("F1_ESPECI2")) <>0 .And. !Empty( SF1->(FieldGet(FieldPos( "F1_ESPECI2" )))  )) .Or.;
+			(SF1->(FieldPos("F1_ESPECI3")) <>0 .And. !Empty( SF1->(FieldGet(FieldPos( "F1_ESPECI3" )))  )) .Or.;
+			(SF1->(FieldPos("F1_ESPECI4")) <>0 .And. !Empty( SF1->(FieldGet(FieldPos( "F1_ESPECI4" )))  ))
+			
+			aEspecie := {}
+			aadd(aEspecie,SF1->F1_ESPECI1)
+			aadd(aEspecie,SF1->F1_ESPECI2)
+			aadd(aEspecie,SF1->F1_ESPECI3)
+			aadd(aEspecie,SF1->F1_ESPECI4)
+			
+			cEsp := ""
+			nx 	 := 0
+			For nE := 1 To Len(aEspecie)
+				If !Empty(aEspecie[nE])
+					nx ++
+					cEsp := aEspecie[nE]
+				EndIf
+			Next
+			
+			cGuarda := ""
+			If nx > 1
+				cGuarda := "Diversos"
+			Else
+				cGuarda := cEsp
+			EndIf
+			
+			If  !Empty(cGuarda)
+				aadd(aEspVol,{cGuarda,Iif(SF1->F1_PLIQUI>0,str(SF1->F1_PLIQUI),""),Iif(SF1->F1_PBRUTO>0, str(SF1->F1_PBRUTO),"")})
+			Else
+				/*
+				//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ1
+				//³Aqui seguindo a mesma regra da criação da TAG de Volumes no xml  ³
+				//³ caso não esteja preenchida nenhuma das especies de Volume não se³
+				//³ envia as informações de volume.                   				³
+				//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ1
+				*/
+				aadd(aEspVol,{cGuarda,"",""})
+			Endif
+		Else
+			aadd(aEspVol,{cGuarda,"",""})
+		EndIf
+		
+		MsUnlock()
+		DbSkip()		
+	EndIf
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Tipo do frete³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+dbSelectArea("SD2")
+dbSetOrder(3)
+MsSeek(xFilial("SD2")+SF2->F2_DOC+SF2->F2_SERIE+SF2->F2_CLIENTE+SF2->F2_LOJA)
+dbSelectArea("SC5")
+dbSetOrder(1)
+MsSeek(xFilial("SC5")+SD2->D2_PEDIDO)
+dbSelectArea("SF3")
+dbSetOrder(4)
+MsSeek(xFilial("SF3")+SF2->F2_CLIENTE+SF2->F2_LOJA+SF2->F2_DOC+SF2->F2_SERIE)
+
+lArt488MG := Iif(SF4->(FIELDPOS("F4_CRLEIT"))>0,Iif(SF4->F4_CRLEIT == "1",.T.,.F.),.F.)
+lArt274SP := Iif(SF4->(FIELDPOS("F4_ART274"))>0,Iif(SF4->F4_ART274 $ "1S",.T.,.F.),.F.) 
+
+If Type("oTransp:_ModFrete") <> "U"
+	cModFrete := oTransp:_ModFrete:TEXT
+Else
+	cModFrete := "1"
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro Dados do Produto / Serviço                                       ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+nLenDet := Len(oDet)
+If lMv_ItDesc
+	For nX := 1 To nLenDet
+		Aadd(aIndAux, {nX, SubStr(NoChar(oDet[nX]:_Prod:_xProd:TEXT,lConverte),1,MAXITEMC)})
+	Next
+	
+	aIndAux := aSort(aIndAux,,, { |x, y| x[2] < y[2] })
+	
+	For nX := 1 To nLenDet
+		Aadd(aIndImp, aIndAux[nX][1] )
+	Next
+EndIf
+
+dbSelectArea("SB5")
+aAreaSB5 := SB5->( getArea() )
+SB5->( dbSetOrder(1) )
+nTamB5Cod := GetSX3Cache( "B5_COD", "X3_TAMANHO" )
+
+dbSelectArea("DY3")
+aAreaDY3 := DY3->( getArea() )
+DY3->( dbSetOrder(1) )
+
+For nZ := 1 To nLenDet
+	If lMv_ItDesc
+		nX := aIndImp[nZ]
+	Else
+		nX := nZ
+	EndIf
+	nPrivate := nX
+
+    If lArt488MG .And. lUf_MG
+        nVTotal  := 0
+        nVUnit   := 0 
+    Else
+	    nVTotal  := Val(oDet[nX]:_Prod:_vProd:TEXT)//-Val(IIF(Type("oDet[nPrivate]:_Prod:_vDesc")=="U","",oDet[nX]:_Prod:_vDesc:TEXT))
+	    nVUnit   := Val(oDet[nX]:_Prod:_vUnCom:TEXT)
+	EndIf
+	nQtd     := Val(oDet[nX]:_Prod:_qCom:TEXT)
+
+	nBaseICM	:= 0
+	nValICM  	:= 0
+	nValIPI  	:= 0
+	nPICM    	:= 0
+	nPIPI    	:= 0
+	oImposto 	:= oDet[nX]                
+	cSitTrib 	:= ""
+	If ValAtrib("oImposto:_Imposto")<>"U"
+		If ValAtrib("oImposto:_Imposto:_ICMS")<>"U"
+			nLenSit := Len(aSitTrib)
+			For nY := 1 To nLenSit
+				nPrivate2 := nY
+				If ValAtrib("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nPrivate2])<>"U" .OR. ValAtrib("oImposto:_Imposto:_ICMS:_ICMSST")<>"U" 
+					If ValAtrib("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nPrivate2]+":_VBC:TEXT")<>"U"
+						nBaseICM := Val(&("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_VBC:TEXT"))
+						nValICM  := Val(&("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_vICMS:TEXT"))
+						nPICM    := Val(&("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_PICMS:TEXT")) 
+					ElseIf ValAtrib("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nPrivate2]+":_MOTDESICMS") <> "U" .And. ValAtrib("oImposto:_PROD:_VDESC:TEXT") <> "U"   //SINIEF 25/12, efeitos a partir de 20.12.12 
+						If !(&("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_CST:TEXT") $"40-41")
+							If AllTrim(&("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_motDesICMS:TEXT")) == "7" .And. &("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_CST:TEXT") == "30"
+								nValICM  := 0
+							Else
+								nValICM  := Val(&("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_vICMSDESON:TEXT"))
+							EndIf
+					    EndIf
+					EndIf
+					If ValAtrib("oImposto:_Imposto:_ICMS:_ICMSST")<>"U" // Tratamento para 4.0
+						cSitTrib := &("oImposto:_Imposto:_ICMS:_ICMSST:_ORIG:TEXT") 
+						cSitTrib += &("oImposto:_Imposto:_ICMS:_ICMSST:_CST:TEXT")					
+					Else 
+						cSitTrib := &("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_ORIG:TEXT") 
+						cSitTrib += &("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_CST:TEXT")
+					EndIf
+				EndIf												
+			Next nY			
+		
+			//Tratamento para o ICMS para optantes pelo Simples Nacional
+			If ValAtrib("oEmitente:_CRT") <> "U" .And. oEmitente:_CRT:TEXT == "1"
+				nLenSit := Len(aSitSN)
+				For nY := 1 To nLenSit
+					nPrivate2 := nY
+					If ValAtrib("oImposto:_Imposto:_ICMS:_ICMSSN"+aSitSN[nPrivate2])<>"U"
+						If ValAtrib("oImposto:_Imposto:_ICMS:_ICMSSN"+aSitSN[nPrivate2]+":_VBC:TEXT")<>"U"
+							nBaseICM := Val(&("oImposto:_Imposto:_ICMS:_ICMSSN"+aSitSN[nY]+":_VBC:TEXT"))
+							nValICM  := Val(&("oImposto:_Imposto:_ICMS:_ICMSSN"+aSitSN[nY]+":_vICMS:TEXT"))
+							nPICM    := Val(&("oImposto:_Imposto:_ICMS:_ICMSSN"+aSitSN[nY]+":_PICMS:TEXT"))                   
+						EndIf
+						cSitTrib := &("oImposto:_Imposto:_ICMS:_ICMSSN"+aSitSN[nY]+":_ORIG:TEXT")
+						cSitTrib += &("oImposto:_Imposto:_ICMS:_ICMSSN"+aSitSN[nY]+":_CSOSN:TEXT")				
+					EndIf
+				Next nY	
+			EndIf
+		EndIf
+		If ValAtrib("oImposto:_Imposto:_IPI")<>"U"
+			If ValAtrib("oImposto:_Imposto:_IPI:_IPITrib:_vIPI:TEXT")<>"U"
+				nValIPI := Val(oImposto:_Imposto:_IPI:_IPITrib:_vIPI:TEXT)
+			EndIf
+			If ValAtrib("oImposto:_Imposto:_IPI:_IPITrib:_pIPI:TEXT")<>"U"
+				nPIPI   := Val(oImposto:_Imposto:_IPI:_IPITrib:_pIPI:TEXT)
+			EndIf
+		EndIf
+	EndIf
+    
+
+	cCodOnu := ""
+	if lSpedCodOnu
+		if SB5->( DbSeek( xFilial( "SB5" ) + padr( oDet[nX]:_Prod:_cProd:TEXT, nTamB5Cod ) ) )
+			cUnidMed 	:= oDet[nX]:_Prod:_uTrib:TEXT
+			nPesoBruto	:= posicione("SB1",1,xFilial("SB1")+SB5->B5_COD,"B1_PESBRU")
+			cMensONU	:= "" //se deve preencher as informações de rodape do DANFE
+			cCodOnu		:= SpedCodOnu(SB5->B5_ONU, SB5->B5_ITEM, nQtd, cUnidMed ,nPesoBruto, @cMensONU)
+			if !empty(cMensONU)
+				aAdd(aMensONU, noAcento('  ' + cMensONU))
+			endIf
+		endIf
+	
+	else
+		//modelo antigo apenas para compatibilidade - sem manutenção
+		If (nPosOnu := ascan( aCodONU, { |x| x[1] == oDet[nX]:_Prod:_cProd:TEXT } ) ) == 0
+			if SB5->( DbSeek( xFilial( "SB5" ) + padr( oDet[nX]:_Prod:_cProd:TEXT, nTamB5Cod ) ) )
+				If DY3->( DbSeek(xFilial("DY3")+ SB5->B5_ONU) )
+					cCodOnu := 'ONU ' + Alltrim(DY3->DY3_ONU) + ' ' + Alltrim(DY3->DY3_DESCRI)
+					If !Empty(DY3->DY3_DESCRI) .and. (DY3->DY3_INFCPL =="S" .OR. DY3->DY3_INFCPL =="1")
+						aAdd( aMensONU, noAcento( '  ' + cCodOnu + '   ' ))
+					EndIF  		
+				EndIF
+				Aadd( aCodONU, { oDet[nX]:_Prod:_cProd:TEXT , SB5->B5_ONU, cCodOnu }  )
+			endIf
+		else
+			cCodOnu := aCodONU[nPosOnu,3]
+		endIf
+	endIf
+	cCodOnu := iIf(lImpInfAd,cCodOnu,"")
+
+	//Tratativa para que COD Onu seja impresso antes de produto.
+	lInfAdProd := (ValAtrib("oNf:_infnfe:_det[nPrivate]:_Infadprod:TEXT") <> "U" .Or. ValAtrib("oNf:_infnfe:_det:_Infadprod:TEXT") <> "U") .And. ( lImpAnfav .Or. lImpInfAd )	
+
+	// Tratamento para quebrar os digitos dos valores
+	aAux := {}
+	AADD(aAux, AllTrim(TransForm(nQtd,TM(nQtd,15,4))))
+	AADD(aAux, AllTrim(TransForm(nVUnit,TM(nVUnit,TamSX3("D2_PRCVEN")[1],TamSX3("D2_PRCVEN")[2]))))
+	AADD(aAux, AllTrim(TransForm(nVTotal,TM(nVTotal,TamSX3("D2_TOTAL")[1],TamSX3("D2_TOTAL")[2]))))
+	AADD(aAux, AllTrim(TransForm(nBaseICM,TM(nBaseICM,TamSX3("D2_BASEICM")[1],TamSX3("D2_BASEICM")[2]))))
+	AADD(aAux, AllTrim(TransForm(nValICM,TM(nValICM,TamSX3("D2_VALICM")[1],TamSX3("D2_VALICM")[2]))))
+	AADD(aAux, AllTrim(TransForm(nValIPI,TM(nValIPI,TamSX3("D2_VALIPI")[1],TamSX3("D2_BASEIPI")[2]))))
+
+	// Tratamento quando houver diferenca entre as unidades uCom e uTrib ( SEFAZ MT )
+	aAuxCom := {}
+	If ( oDet[nX]:_Prod:_uTrib:TEXT <> oDet[nX]:_Prod:_uCom:TEXT )
+		cUnTrib		:= oDet[nX]:_Prod:_uTrib:TEXT
+		nQtdTrib	:= Val(oDet[nX]:_Prod:_qTrib:TEXT)
+		nVUnitTrib	:= Val(oDet[nX]:_Prod:_vUnTrib:TEXT)
+
+		aAuxCom := {;
+			AllTrim(TransForm(nQtdTrib,TM(nQtdTrib,15,4))),;
+			cUnTrib,;
+			AllTrim(TransForm(nVUnitTrib,TM(nVUnitTrib,TamSX3("D2_PRCVEN")[1],TamSX3("D2_PRCVEN")[2])));
+		}
+	Endif
+
+	// Informacoes adicionais do produto (sem o Codigo ONU repetido)
+	cAux := ""
+	If lInfAdProd
+		If at("<", AllTrim(SubStr(oDet[nX]:_Infadprod:TEXT,1))) <> 0
+			cAux := stripTags(AllTrim(SubStr(oDet[nX]:_Infadprod:TEXT,1)), .T.) + " "
+			cAux += stripTags(AllTrim(SubStr(oDet[nX]:_Infadprod:TEXT,1)), .F.)
+		else
+			cAux := stripTags(AllTrim(SubStr(oDet[nX]:_Infadprod:TEXT,1)), .T.)
+		endIf
+
+		// Retira Cod. Onu de cAux para que nao seja impresso duas vezes
+		If AllTrim(cCodOnu) $ cAux
+			cAux := StrTran(cAux, AllTrim(cCodOnu), "")
+		EndIf
+	EndIf
+
+	// NT 2026.010: um elemento por item, com textos inteiros; a quebra em linhas e feita por RtcPilhas
+	aadd(aDetRTC,{;
+		"I",;
+		nX,;
+		SubStr(oDet[nX]:_Prod:_cProd:TEXT,1,MAXCODPRD),;
+		NoChar(oDet[nX]:_Prod:_xProd:TEXT,lConverte),;
+		IIf(lInfAdProd, cCodOnu, ""),;
+		cAux,;
+		IIF(ValAtrib("oDet[nPrivate]:_Prod:_NCM")=="U","",oDet[nX]:_Prod:_NCM:TEXT),;
+		cSitTrib,;
+		oDet[nX]:_Prod:_CFOP:TEXT,;
+		aAux[1],;
+		oDet[nX]:_Prod:_uCom:TEXT,;
+		aAux[2],;
+		aAux[3],;
+		aAux[4],;
+		aAux[5],;
+		aAux[6],;
+		AllTrim(TransForm(nPICM,"@r 99.99%")),;
+		AllTrim(TransForm(nPIPI,"@r 99.99%")),;
+		aAuxCom,;
+		nVTotal,;
+		StrZero( ++nSequencia, 4 ),;
+		RtcItemRTC(oDet[nX], nX);
+	})
+
+Next nZ
+
+restArea( aAreaSB5 )
+restArea( aAreaDY3 )
+
+//----------------------------------------------------------------------------------
+// Tratamento somente para o estado de MG, para totalizar por CFOP conforme RICMS-MG
+//----------------------------------------------------------------------------------
+If lUf_MG .And. Len( aDetRTC ) > 0
+aDetRTC := RtcSubTotMG( aDetRTC )
+Endif
+
+// NT 2026.010: larguras das 8 colunas, caracteres por linha da descricao e blocos de itens
+aTamCol := RtcTamCol8(aDetRTC, 798, .T.)
+nMaxDes := Max(10, Int((aTamCol[1]-4)/RTCLARGMED))
+aBlocos := RtcPilhas(aDetRTC, aTamCol, nMaxDes, cMVCODREG, 7)
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro ISSQN                                                            ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aISSQN := {"","","",""}
+If Type("oEmitente:_IM:TEXT")<>"U"
+	aISSQN[1] := oEmitente:_IM:TEXT
+EndIf
+If Type("oTotal:_ISSQNtot")<>"U"
+	aISSQN[2] := Transform(Val(oTotal:_ISSQNtot:_vServ:TEXT),"@e 999,999,999.99")
+	aISSQN[3] := Transform(Val(oTotal:_ISSQNtot:_vBC:TEXT),"@e 999,999,999.99")
+	If Type("oTotal:_ISSQNtot:_vISS:TEXT") <> "U"
+		aISSQN[4] := Transform(Val(oTotal:_ISSQNtot:_vISS:TEXT),"@e 999,999,999.99")
+	EndIf
+EndIf
+
+If Type("oIdent:_DHCONT:TEXT")<>"U"
+	cDhCont:= oIdent:_DHCONT:TEXT
+EndIf
+If Type("oIdent:_XJUST:TEXT")<>"U"
+	cXJust:=oIdent:_XJUST:TEXT
+EndIf
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro de informacoes complementares                                    ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aMensagem := {}
+If Type("oIdent:_tpAmb:TEXT")<>"U" .And. oIdent:_tpAmb:TEXT=="2"
+	cAux := "DANFE emitida no ambiente de homologação - SEM VALOR FISCAL"
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+EndIf 
+
+If Type("oNF:_InfNfe:_infAdic:_infAdFisco:TEXT")<>"U"
+	cAux := oNF:_InfNfe:_infAdic:_infAdFisco:TEXT
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+EndIf
+
+If !Empty(cCodAutSef) .AND. oIdent:_tpEmis:TEXT<>"4"
+	cAux := "Protocolo: "+cCodAutSef
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+ElseIf !Empty(cCodAutSef) .AND. oIdent:_tpEmis:TEXT=="4" .AND. cModalidade $ "1"
+	cAux := "Protocolo: "+cCodAutSef
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+	cAux := "DANFE emitida anteriormente em contingência DPEC"
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+EndIf
+
+If !Empty(cCodAutDPEC) .And. oIdent:_tpEmis:TEXT=="4"
+	cAux := "Número de Registro DPEC: "+cCodAutDPEC
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+EndIf
+
+If (Type("oIdent:_tpEmis:TEXT")<>"U" .And. !oIdent:_tpEmis:TEXT$"1,4")
+	cAux := "DANFE emitida em contingência"
+	If !Empty(cXJust) .and. !Empty(cDhCont) .and. oIdent:_tpEmis:TEXT$"6,7"// SVC-AN e SVC-RS Deve ser impresso o xjust e dhcont
+		cAux += " Motivo da adoção da contingência: "+cXJust+ " Data e hora de início de utilização: "+cDhCont
+	EndIf
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+ElseIf (!Empty(cModalidade) .And. !cModalidade $ "1,4,5") .And. Empty(cCodAutSef)
+	cAux := "DANFE emitida em contingência devido a problemas técnicos - será necessária a substituição."
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+ElseIf (!Empty(cModalidade) .And. cModalidade $ "5" .And. oIdent:_tpEmis:TEXT=="4")
+	cAux := "DANFE impresso em contingência"
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+	cAux := "DPEC regularmento recebido pela Receita Federal do Brasil."
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+ElseIf (Type("oIdent:_tpEmis:TEXT")<>"U" .And. oIdent:_tpEmis:TEXT$"5")
+	cAux := "DANFE emitida em contingência FS-DA"
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+EndIf
+
+If Type("oNF:_InfNfe:_infAdic:_infCpl:TEXT")<>"U"
+	If at("<", oNF:_InfNfe:_infAdic:_InfCpl:TEXT) <> 0
+		cAux := stripTags(oNF:_InfNfe:_infAdic:_InfCpl:TEXT, .T.) + " "
+		cAux += stripTags(oNF:_InfNfe:_infAdic:_InfCpl:TEXT, .F.)
+	else
+		cAux := stripTags(oNF:_InfNfe:_infAdic:_InfCpl:TEXT, .T.)
+	endIf
+
+	if !Empty(cAux) .and. len( aMensONU ) > 0
+		for nMsg := 1 to len(aMensONU)
+			cMensONU := alltrim( aMensONU[nMsg] )
+			if cMensONU $ cAux
+				if lSpedCodOnu
+					nPosIni 	:= at(cMensONU,cAux)
+					nPosFin 	:= nPosIni + len(cMensONU)
+					cAux 		:= allTrim(subStr(cAux,1,nPosIni-1)) + " " + allTrim(subStr(cAux,nPosFin)) //Remove somente a ocorrencia da mensagem
+				else
+					cAux := strTran(cAux, cMensONU, "")
+				endIf
+				cMensONU	:= alltrim( cMensONU )
+				aadd(aMsgOrig, { cMensONU, .T. })
+				while !empty(cMensONU)
+					aadd(aMensagem, { SubStr(cMensONU,1,IIf(EspacoAt(cMensONU, MAXMENLIN) > 1, EspacoAt(cMensONU, MAXMENLIN) - 1, MAXMENLIN)) , .T. } )
+					cMensONU := SubStr(cMensONU,IIf(EspacoAt(cMensONU, MAXMENLIN) > 1, EspacoAt(cMensONU, MAXMENLIN), MAXMENLIN) + 1)
+				end
+			endIf
+		next
+		cAux := alltrim( cAux )
+	endif
+
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem,{ SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+EndIf
+/*
+dbSelectArea("SF1")
+dbSetOrder(1)
+If MsSeek(xFilial("SF1")+aNota[5]+aNota[4]+aNota[6]+aNota[7]) .And. SF1->(FieldPos("F1_FIMP"))<>0
+	If SF1->F1_TIPO == "D"
+		If Type("oNF:_InfNfe:_Total:_icmsTot:_VIPI:TEXT")<>"U"
+			cAux := "Valor do Ipi : " + oNF:_InfNfe:_Total:_icmsTot:_VIPI:TEXT
+			While !Empty(cAux)
+				aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+				cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+			EndDo
+		EndIf      
+	EndIf
+	MsUnlock()
+	DbSkip()
+EndIf
+*/
+                                                           
+If MV_PAR04 == 2
+	//impressao do valor do desconto calculdo conforme decreto 43.080/02 RICMS-MG
+	nRecSF3 := SF3->(Recno())
+	SF3->(dbSetOrder(4))
+	SF3->(MsSeek(xFilial("SF3")+SF2->F2_CLIENTE+SF2->F2_LOJA+SF2->F2_DOC+SF2->F2_SERIE))
+	While !SF3->(Eof()) .And. SF2->F2_CLIENTE+SF2->F2_LOJA+SF2->F2_DOC+SF2->F2_SERIE == SF3->F3_CLIEFOR+SF3->F3_LOJA+SF3->F3_NFISCAL+SF3->F3_SERIE
+	    If SF3->(FieldPos("F3_DS43080"))<>0 .And. SF3->F3_DS43080 > 0
+			cAux := "Base de calc.reduzida conf.Art.43, Anexo IV, Parte 1, Item 3 do RICMS-MG. Valor da deducao ICMS R$ " 
+			cAux += Alltrim(Transform(SF3->F3_DS43080,"@e 9,999,999,999,999.99")) + " ref.reducao de base de calculo"  
+			aadd(aMsgOrig, { cAux, .F. })
+			While !Empty(cAux)
+				aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+				cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+			EndDo
+	    EndIf
+	    SF3->(dbSkip())
+	EndDo
+	SF3->(dbGoTo(nRecSF3))
+ElseIf MV_PAR04 == 1
+    //impressao do valor do desconto calculdo conforme decreto 43.080/02 RICMS-MG
+	dbSelectArea("SF1")
+	dbSetOrder(1)
+	IF MsSeek(xFilial("SF1")+aNota[5]+aNota[4]+aNota[6]+aNota[7])
+		dbSelectArea("SF3")
+		dbSetOrder(4)
+		If MsSeek(xFilial("SF3")+SF1->F1_FORNECE+SF1->F1_LOJA+SF1->F1_DOC+SF1->F1_SERIE)	                                                                                                                                      		
+			If SF3->(FieldPos("F3_DS43080"))<>0 .And. SF3->F3_DS43080 > 0
+				cAux := "Base de calc.reduzida conf.Art.43, Anexo IV, Parte 1, Item 3 do RICMS-MG. Valor da deducao ICMS R$ " 
+				cAux += Alltrim(Transform(SF3->F3_DS43080,"@ze 9,999,999,999,999.99")) + " ref.reducao de base de calculo"  
+				aadd(aMsgOrig, { cAux, .F. })
+				While !Empty(cAux)
+					aadd(aMensagem, { SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+					cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+				EndDo                                                                                                                                                               
+		    EndIf                                                                                                                                  	
+		EndIf  
+	EndIf
+EndIF
+
+If Type("oNF:_INFNFE:_IDE:_NFREF")<>"U"
+	If Type("oNF:_INFNFE:_IDE:_NFREF") == "A"
+		aInfNf := oNF:_INFNFE:_IDE:_NFREF
+	Else
+		aInfNf := {oNF:_INFNFE:_IDE:_NFREF}
+	EndIf
+	
+	For nX := 1 to Len(aMensagem)
+		If "ORIGINAL"$ Upper(aMensagem[nX][1])
+			lNFori2 := .F.
+		EndIf
+	Next Nx
+	
+	cAux1 := ""
+	cAux2 := ""
+	For Nx := 1 to Len(aInfNf)
+		If ValAtrib("aInfNf["+Str(nX)+"]:_REFNFE:TEXT")<>"U" .And. !AllTrim(aInfNf[nx]:_REFNFE:TEXT)$cAux1
+			If !"CHAVE"$Upper(cAux1)
+				If "65" $ substr (aInfNf[nx]:_REFNFE:TEXT,21,2)
+					cAux1 += "Chave de acesso da NFC-E referenciada: "
+				Else
+					cAux1 += "Chave de acesso da NF-E referenciada: "
+				Endif
+			EndIf
+			cAux1 += aInfNf[nx]:_REFNFE:TEXT+","
+		ElseIf ValAtrib("aInfNf["+Str(nX)+"]:_REFNF:_NNF:TEXT")<>"U" .And. !AllTrim(aInfNf[nx]:_REFNF:_NNF:TEXT)$cAux2 .And. lNFori2 
+			If !"ORIGINAL"$Upper(cAux2)
+				cAux2 += " Numero da nota original: "
+			EndIf
+			cAux2 += aInfNf[nx]:_REFNF:_NNF:TEXT+","
+		EndIf
+	Next
+	
+	cAux	:=	""
+	If !Empty(cAux1)
+		cAux1	:=	Left(cAux1,Len(cAux1)-1)
+		cAux 	+= cAux1
+	EndIf
+	If !Empty(cAux2)
+		cAux2	:=	Left(cAux2,Len(cAux2)-1)
+		cAux 	+= 	Iif(!Empty(cAux),CRLF,"")+cAux2
+	EndIf
+	
+	aadd(aMsgOrig, { cAux, .F. })
+	While !Empty(cAux)
+		aadd(aMensagem,{ SubStr(cAux,1,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN) - 1, MAXMENLIN)) , .F. } )
+		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENLIN) > 1, EspacoAt(cAux, MAXMENLIN), MAXMENLIN) + 1)
+	EndDo
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro "RESERVADO AO FISCO"                                             ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+
+aResFisco := {}
+nBaseIcm  := 0
+
+If GetNewPar("MV_BCREFIS",.F.) .And. SuperGetMv("MV_ESTADO")$"PR"
+	If Val(&("oTotal:_ICMSTOT:_VBCST:TEXT")) <> 0
+		cAux := "Substituição Tributária: Art. 471, II e §1º do RICMS/PR: "
+   		nLenDet := Len(oDet)
+   		For nX := 1 To nLenDet
+	   		oImposto := oDet[nX]
+	   		If ValAtrib("oImposto:_Imposto")<>"U"
+		 		If ValAtrib("oImposto:_Imposto:_ICMS")<>"U"
+		 			nLenSit := Len(aSitTrib)
+		 			For nY := 1 To nLenSit
+		 				nPrivate2 := nY
+		 				If ValAtrib("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nPrivate2])<>"U"
+		 					If ValAtrib("oImposto:_IMPOSTO:_ICMS:_ICMS"+aSitTrib[nPrivate2]+":_VBCST:TEXT")<>"U"
+		 		   				nBaseIcm := Val(&("oImposto:_Imposto:_ICMS:_ICMS"+aSitTrib[nY]+":_VBCST:TEXT"))
+		 						cAux +=  oDet[nX]:_PROD:_CPROD:TEXT + ": BCICMS-ST R$" + AllTrim(TransForm(nBaseICM,TM(nBaseICM,TamSX3("D2_BASEICM")[1],TamSX3("D2_BASEICM")[2]))) + " / "	
+   		 	  				Endif
+   		 	 			Endif
+   					Next nY
+   	   			Endif
+   	 		Endif
+   	  	Next nX
+	Endif
+	While !Empty(cAux)   
+		aadd(aResFisco,SubStr(cAux,1,64))
+  		cAux := SubStr(cAux,IIf(EspacoAt(cAux, MAXMENL) > 1, 63, MAXMENL) +2)
+   	EndDo	
+Endif  
+
+If !Empty(cMsgRet)
+	aMsgRet := StrTokArr( cMsgRet, "|")
+	aEval( aMsgRet, {|x| aadd( aResFisco, alltrim(x) ) } )
+endif
+
+// NT 2026.010: com QR Code a 1a folha usa linha de mensagem reduzida; sem QR Code aMensagem fica como esta
+If lQRCode
+	nTamLin1  := RtcTamLin1(MAXMENLIN, 546, 426)
+	aMensagem := RtcQuebraMsg(aMsgOrig, nTamLin1, MAXMSG, MAXMENLIN)
+EndIf
+
+// NT 2026.010: paginacao por blocos indivisiveis (capacidade de cada folha pela regra do laco de impressao:
+// 1a folha MAXMSG mensagens; folhas seguintes sem verso MAXMSG2; folha par com verso nao imprime mensagens)
+lVerso := MV_PAR05 == 1
+bCap   := {|nFol| RtcCapFolha(nFol, Len(aMensagem) - MAXMSG, lVerso, nMaxItem, MAXMSG2, MAXITP2N, MAXITP2FN, MAXITP3N)}
+aItens := RtcPagina(aBlocos, bCap)
+        
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Calculo do numero de folhas                                             ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+nFolhas	  := 1
+nLenItens := Len(aItens) - nMaxItem // Todos os produtos/serviços excluindo a primeira página
+nMsgCompl := Len(aMensagem) - MAXMSG // Todas as mensagens complementares excluindo a primeira página
+lFlag     := .T.
+
+While lFlag
+	// Caso existam produtos/serviços e mensagens complementares a serem escritas
+	If nLenItens > 0 .And. nMsgCompl > 0
+		nFolhas++
+		If MV_PAR05 == 1 .And. (nFolhas % 2) == 0
+			nLenItens -= MAXITP3N
+		Else // Frente e Verso Impressão até 50% da página
+			nLenItens -= MAXITP2N
+			nMsgCompl -= MAXMSG2
+		Endif
+	// Caso existam apenas mensagens complementares a serem escritas
+	ElseIf nLenItens <= 0 .And. nMsgCompl > 0
+		nFolhas++
+		nMsgCompl -= MAXMSG2
+	// Caso existam apenas produtos/serviços a serem escritos
+	ElseIf nLenItens > 0 .And. nMsgCompl <= 0
+		nFolhas++
+		// Se estiver habilitado frente e verso e for uma página impar
+		If MV_PAR05 == 1 .And. (nFolhas % 2) == 0
+			nLenItens -= MAXITP3N
+		Else
+			nLenItens -= MAXITP2FN
+		EndIf
+	// Se não tiver mais nada a ser escrito fecha a contagem
+	Else
+		lFlag := .F.
+	EndIf
+EndDo
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Inicializacao do objeto grafico                                         ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+If oDanfe == Nil
+	
+	lPreview := .T.
+	oDanfe 	:= FWMSPrinter():New("DANFE", IMP_SPOOL)
+	oDanfe:SetLandscape()
+	oDanfe:Setup()
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Preenchimento do Array de UF                                            ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aadd(aUF,{"RO","11"})
+aadd(aUF,{"AC","12"})
+aadd(aUF,{"AM","13"})
+aadd(aUF,{"RR","14"})
+aadd(aUF,{"PA","15"})
+aadd(aUF,{"AP","16"})
+aadd(aUF,{"TO","17"})
+aadd(aUF,{"MA","21"})
+aadd(aUF,{"PI","22"})
+aadd(aUF,{"CE","23"})
+aadd(aUF,{"RN","24"})
+aadd(aUF,{"PB","25"})
+aadd(aUF,{"PE","26"})
+aadd(aUF,{"AL","27"})
+aadd(aUF,{"MG","31"})
+aadd(aUF,{"ES","32"})
+aadd(aUF,{"RJ","33"})
+aadd(aUF,{"SP","35"})
+aadd(aUF,{"PR","41"})
+aadd(aUF,{"SC","42"})
+aadd(aUF,{"RS","43"})
+aadd(aUF,{"MS","50"})
+aadd(aUF,{"MT","51"})
+aadd(aUF,{"GO","52"})
+aadd(aUF,{"DF","53"})
+aadd(aUF,{"SE","28"})
+aadd(aUF,{"BA","29"})
+aadd(aUF,{"EX","99"})
+
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Inicializacao da pagina do objeto grafico                               ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+oDanfe:StartPage()
+nLine  := -42  
+nBaseTxt := 4
+nBaseCol := 0
+/* Comando Say Utilizados
+Say( nRow, nCol, cText, oFont, nWidth, cClrText, nAngle )
+*/
+
+DnfNewCab(oDanfe,nPosV,oNFe,oIdent,oEmitente,nFolha,nFolhas,cCodAutSef,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,@nLine,@nBaseCol,@nBaseTxt,aUf)
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro destinatário/remetente                                           ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+Do Case
+	Case Type("oDestino:_CNPJ")=="O"
+		cAux := TransForm(oDestino:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
+	Case Type("oDestino:_CPF")=="O"
+		cAux := TransForm(oDestino:_CPF:TEXT,"@r 999.999.999-99")
+	OtherWise
+		cAux := Space(14)
+EndCase
+
+oDanfe:Say(148,002,"DESTINATÁRIO / REMETENTE",oFont08N:oFont)
+oDanfe:Box(150,000,165,472)
+oDanfe:Say(156,004,"NOME/RAZÃO SOCIAL",oFont08N:oFont)
+oDanfe:Say(163,004,NoChar(oDestino:_XNome:TEXT,lConverte),oFont08:oFont)
+oDanfe:Box(150,472,165,690)
+oDanfe:Say(156,476,"CNPJ/CPF",oFont08N:oFont)
+oDanfe:Say(163,476,cAux,oFont08:oFont)
+oDanfe:Box(150,690,165,RTCCOLFIM)
+oDanfe:Say(156,694,"DATA DE EMISSÃO",oFont08N:oFont)
+oDanfe:Say(163,694,Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",ConvDate(oIdent:_DHEmi:TEXT),ConvDate(oIdent:_DEmi:TEXT)),oFont08:oFont)
+
+oDanfe:Box(165,000,180,332)
+oDanfe:Say(171,004,"ENDEREÇO",oFont08N:oFont)
+oDanfe:Say(178,004,aDest[01],oFont08:oFont)
+oDanfe:Box(165,332,180,532)
+oDanfe:Say(171,336,"BAIRRO/DISTRITO",oFont08N:oFont)
+oDanfe:Say(178,336,aDest[02],oFont08:oFont)
+oDanfe:Box(165,532,180,690)
+oDanfe:Say(171,536,"CEP",oFont08N:oFont)
+oDanfe:Say(178,536,aDest[03],oFont08:oFont)
+oDanfe:Box(165,690,180,RTCCOLFIM)
+oDanfe:Say(171,694,"DATA ENTRADA/SAÍDA",oFont08N:oFont)
+oDanfe:Say(178,694,Iif( Empty(aDest[4]),"",ConvDate(aDest[4]) ),oFont08:oFont)
+
+oDanfe:Box(180,000,195,232)
+oDanfe:Say(186,004,"MUNICIPIO",oFont08N:oFont)
+oDanfe:Say(193,004,aDest[05],oFont08:oFont)
+oDanfe:Box(180,232,195,432)
+oDanfe:Say(186,236,"FONE/FAX",oFont08N:oFont)
+oDanfe:Say(193,236,aDest[06],oFont08:oFont)
+oDanfe:Box(180,432,195,472)
+oDanfe:Say(186,436,"UF",oFont08N:oFont)
+oDanfe:Say(193,436,aDest[07],oFont08:oFont)
+oDanfe:Box(180,472,195,690)
+oDanfe:Say(186,476,"INSCRIÇÃO ESTADUAL",oFont08N:oFont)
+oDanfe:Say(193,476,aDest[08],oFont08:oFont)
+oDanfe:Box(180,690,195,RTCCOLFIM)
+oDanfe:Say(186,694,"HORA ENTRADA/SAÍDA",oFont08N:oFont)
+oDanfe:Say(193,694,aHrEnt[01],oFont08:oFont)
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro Informações do local de entrega                                    ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+If valType(oEntrega)=="O"
+	Do Case
+		Case Type("oEntrega:_CNPJ")=="O"
+			cAux := TransForm(oEntrega:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
+		Case Type("oEntrega:_CPF")=="O"
+			cAux := TransForm(oEntrega:_CPF:TEXT,"@r 999.999.999-99")
+		OtherWise
+			cAux := Space(14)
+	EndCase
+
+
+	RtcImpLoc(oDanfe,203,0,IIf(valType(oRetirada)=="O",397,RTCCOLFIM),"INFORMAÇÕES DO LOCAL DE ENTREGA",aEntrega,NoChar(aEntrega[1],lConverte),MontaEnd(oEntrega),cAux,oFont08,oFont08N)
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro Informações do local de retirada                                      ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+If valType(oRetirada)=="O"
+	Do Case
+		Case Type("oRetirada:_CNPJ")=="O"
+			cAux := TransForm(oRetirada:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
+		Case Type("oRetirada:_CPF")=="O"
+			cAux := TransForm(oRetirada:_CPF:TEXT,"@r 999.999.999-99")
+		OtherWise
+			cAux := Space(14)
+	EndCase
+
+
+	RtcImpLoc(oDanfe,203,IIf(valType(oEntrega)=="O",401,0),RTCCOLFIM,"INFORMAÇÕES DO LOCAL DE RETIRADA",aRetirada,NoChar(aRetirada[1],lConverte),MontaEnd(oRetirada),cAux,oFont08,oFont08N)
+EndIf
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro fatura                                                           ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aAux := {{{},{},{},{},{},{},{},{},{}}}
+nY := 0
+For nX := 1 To Len(aFaturas)
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][1])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][2])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][3])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][4])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][5])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][6])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][7])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][8])
+	nY++
+	aadd(Atail(aAux)[nY],aFaturas[nX][9])
+	If nY >= 9
+		nY := 0
+	EndIf
+Next nX
+              
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Fatura / Duplicata                                                      ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+oDanfe:Say(201+nAjustaFat,002,"FATURA / DUPLICATAS",oFont08N:oFont)
+For nX := 1 To 9
+	oDanfe:Box(203+nAjustaFat,(nX-1)*88.6,229+nAjustaFat,IIf(nX==9,RTCCOLFIM,nX*88.6))
+Next nX
+
+nColuna := 004
+If Len(aFaturas) > 0
+	For nY := 1 To 9
+		oDanfe:Say(211+nAjustaFat,nColuna,aAux[1][ny][1],oFont08:oFont)
+		oDanfe:Say(219+nAjustaFat,nColuna,aAux[1][ny][2],oFont08:oFont)
+		if !lFat853
+			oDanfe:Say(227+nAjustaFat,nColuna,aAux[1][ny][3],oFont08:oFont)
+		endif
+		nColuna:= nColuna+88.6
+	Next nY
+Endif
+
+//Totais: produtos e nota, ICMS / IPI e IBS / CBS / IS (NT 2026.010)
+RtcImpTotRTC(oDanfe, 229+nAjustaImp, 0, RTCCOLFIM, aTotais, aSimpNac, lImpSimpN, cMVCODREG, aTotRTC, .T.)
+
+//Cálculo do ISSQN (antes do transportador)
+oDanfe:Say(364+nAjustaISSQN,002,"CÁLCULO DO ISSQN",oFont08N:oFont)
+oDanfe:Box(366+nAjustaISSQN,000,381+nAjustaISSQN,199.5)
+oDanfe:Say(372+nAjustaISSQN,004,"INSCRIÇÃO MUNICIPAL",oFont08N:oFont)
+oDanfe:Say(379+nAjustaISSQN,004,aISSQN[1],oFont08:oFont)
+oDanfe:Box(366+nAjustaISSQN,199.5,381+nAjustaISSQN,399)
+oDanfe:Say(372+nAjustaISSQN,203.5,"VALOR TOTAL DOS SERVIÇOS",oFont08N:oFont)
+oDanfe:Say(379+nAjustaISSQN,203.5,aISSQN[2],oFont08:oFont)
+oDanfe:Box(366+nAjustaISSQN,399,381+nAjustaISSQN,598.5)
+oDanfe:Say(372+nAjustaISSQN,403,"BASE DE CÁLCULO DO ISSQN",oFont08N:oFont)
+oDanfe:Say(379+nAjustaISSQN,403,aISSQN[3],oFont08:oFont)
+oDanfe:Box(366+nAjustaISSQN,598.5,381+nAjustaISSQN,RTCCOLFIM)
+oDanfe:Say(372+nAjustaISSQN,602.5,"VALOR DO ISSQN",oFont08N:oFont)
+oDanfe:Say(379+nAjustaISSQN,602.5,aISSQN[4],oFont08:oFont)
+
+//Transportador / volumes transportados
+oDanfe:Say(387+nAjustaVt,002,"TRANSPORTADOR / VOLUMES TRANSPORTADOS",oFont08N:oFont)
+
+oDanfe:Box(389+nAjustaVt,000,404+nAjustaVt,332)
+oDanfe:Say(395+nAjustaVt,004,"RAZÃO SOCIAL",oFont08N:oFont)
+oDanfe:Say(402+nAjustaVt,004,aTransp[01],oFont08:oFont)
+oDanfe:Box(389+nAjustaVt,332,404+nAjustaVt,412)
+oDanfe:Say(395+nAjustaVt,336,"FRETE POR CONTA",oFont08N:oFont)
+If cModFrete =="0"
+	oDanfe:Say(402+nAjustaVt,336,"0-REMETENTE",oFont08:oFont)
+ElseIf cModFrete =="1"
+	oDanfe:Say(402+nAjustaVt,336,"1-DESTINATARIO",oFont08:oFont)
+ElseIf cModFrete =="2"
+	oDanfe:Say(402+nAjustaVt,336,"2-TERCEIROS",oFont08:oFont)
+ElseIf cModFrete =="3"
+	oDanfe:Say(402+nAjustaVt,336,"3-TRANSP PROP/REM",oFont08:oFont)
+ElseIf cModFrete =="4"
+	oDanfe:Say(402+nAjustaVt,336,"4-TRANSP PROP/DEST",oFont08:oFont)
+ElseIf cModFrete =="9"
+	oDanfe:Say(402+nAjustaVt,336,"9-SEM FRETE",oFont08:oFont)
+Else
+	oDanfe:Say(402+nAjustaVt,336,"",oFont08:oFont)
+Endif
+oDanfe:Box(389+nAjustaVt,412,404+nAjustaVt,492)
+oDanfe:Say(395+nAjustaVt,416,"CÓDIGO ANTT",oFont08N:oFont)
+oDanfe:Say(402+nAjustaVt,416,aTransp[03],oFont08:oFont)
+oDanfe:Box(389+nAjustaVt,492,404+nAjustaVt,582)
+oDanfe:Say(395+nAjustaVt,496,"PLACA DO VEÍCULO",oFont08N:oFont)
+oDanfe:Say(402+nAjustaVt,496,aTransp[04],oFont08:oFont)
+oDanfe:Box(389+nAjustaVt,582,404+nAjustaVt,632)
+oDanfe:Say(395+nAjustaVt,586,"UF",oFont08N:oFont)
+oDanfe:Say(402+nAjustaVt,586,aTransp[05],oFont08:oFont)
+oDanfe:Box(389+nAjustaVt,632,404+nAjustaVt,RTCCOLFIM)
+oDanfe:Say(395+nAjustaVt,636,"CNPJ/CPF",oFont08N:oFont)
+oDanfe:Say(402+nAjustaVt,636,aTransp[06],oFont08:oFont)
+
+oDanfe:Box(404+nAjustaVt,000,419+nAjustaVt,332)
+oDanfe:Say(410+nAjustaVt,004,"ENDEREÇO",oFont08N:oFont)
+oDanfe:Say(417+nAjustaVt,004,aTransp[07],oFont08:oFont)
+oDanfe:Box(404+nAjustaVt,332,419+nAjustaVt,582)
+oDanfe:Say(410+nAjustaVt,336,"MUNICIPIO",oFont08N:oFont)
+oDanfe:Say(417+nAjustaVt,336,aTransp[08],oFont08:oFont)
+oDanfe:Box(404+nAjustaVt,582,419+nAjustaVt,632)
+oDanfe:Say(410+nAjustaVt,586,"UF",oFont08N:oFont)
+oDanfe:Say(417+nAjustaVt,586,aTransp[09],oFont08:oFont)
+oDanfe:Box(404+nAjustaVt,632,419+nAjustaVt,RTCCOLFIM)
+oDanfe:Say(410+nAjustaVt,636,"INSCRIÇÃO ESTADUAL",oFont08N:oFont)
+oDanfe:Say(417+nAjustaVt,636,aTransp[10],oFont08:oFont)
+
+oDanfe:Box(419+nAjustaVt,000,434+nAjustaVt,099)
+oDanfe:Say(425+nAjustaVt,004,"QUANTIDADE",oFont08N:oFont)
+oDanfe:Say(432+nAjustaVt,004,aTransp[11],oFont08:oFont)
+oDanfe:Box(419+nAjustaVt,099,434+nAjustaVt,282)
+oDanfe:Say(425+nAjustaVt,103,"ESPECIE",oFont08N:oFont)
+oDanfe:Say(432+nAjustaVt,103,Iif(!Empty(aTransp[12]),aTransp[12],Iif(Len(aEspVol)>0,aEspVol[1][1],"")),oFont08:oFont)
+oDanfe:Box(419+nAjustaVt,282,434+nAjustaVt,402)
+oDanfe:Say(425+nAjustaVt,286,"MARCA",oFont08N:oFont)
+oDanfe:Say(432+nAjustaVt,286,aTransp[13],oFont08:oFont)
+oDanfe:Box(419+nAjustaVt,402,434+nAjustaVt,522)
+oDanfe:Say(425+nAjustaVt,406,"NUMERAÇÃO",oFont08N:oFont)
+oDanfe:Say(432+nAjustaVt,406,aTransp[14],oFont08:oFont)
+oDanfe:Box(419+nAjustaVt,522,434+nAjustaVt,642)
+oDanfe:Say(425+nAjustaVt,526,"PESO BRUTO",oFont08N:oFont)
+oDanfe:Say(432+nAjustaVt,526,Iif(!Empty(aTransp[15]),aTransp[15],Iif(Len(aEspVol)>0 .And. Val(aEspVol[1][3])>0,Transform(Val(aEspVol[1][3]),"@E 999999.9999"),"")),oFont08:oFont)
+oDanfe:Box(419+nAjustaVt,642,434+nAjustaVt,RTCCOLFIM)
+oDanfe:Say(425+nAjustaVt,646,"PESO LIQUIDO",oFont08N:oFont)
+oDanfe:Say(432+nAjustaVt,646,Iif(!Empty(aTransp[16]),aTransp[16],Iif(Len(aEspVol)>0 .And. Val(aEspVol[1][2])>0,Transform(Val(aEspVol[1][2]),"@E 999999.9999"),"")),oFont08:oFont)
+
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Dados Adicionais                                                        ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+nPosMsg := 0
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Dados do produto ou servico                                             ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+aAux := {{{},{},{},{},{},{},{},{},{}}}
+nLenItens := Len(aItens)
+
+For nX := 1 To nLenItens
+	For nY := 1 To 9
+		aadd(aAux[1][nY],aItens[nX][nY])
+	Next nY
+Next nX
+
+aColProd := {}
+DnfNewIt(oDanfe, @nLine, @nBaseCol, @nBaseTxt, nFolha, nFolhas, @aColProd, aMensagem, nPosMsg, aTamCol)
+// NT 2026.010: Quadro_Dados_Adicionais fica abaixo do Quadro_Itens (e do QR Code, se houver)
+DnfNewInf(oDanfe,aMensagem,@nBaseTxt,@nBaseCol,@nLine,@nPosMsg,nFolha,.F.,cQrCode)
+
+If MV_PAR05=1 .And. nFolhas>1
+	oDanfe:Say(624,450,"CONTINUA NO VERSO")
+Endif
+
+nFolha++
+nLinha	:= 460+nAjustaPro
+nL		:= 0  
+
+lVerso := MV_PAR05 == 1
+
+For nY := 1 To nLenItens
+
+	nL++	
+	if nL > nMaxItem
+		if nPosMsg > 0 .and. nPosMsg <= Len(aMensagem) 
+			nMaxItem := MAXITP2N // 22 itens
+		else 
+			nMaxItem := MAXITP2FN // 44 itens
+		endif
+		if lVerso // Imprime no verso?
+			if (nFolha % 2==0) // Somente folha par
+				nMaxItem := MAXITP3N // 22 itens
+			endif
+		endif
+
+			oDanfe:EndPage()
+			oDanfe:StartPage()
+			nLinha    	:=	181
+
+			DnfNewCab(oDanfe,nPosV,oNFe,oIdent,oEmitente,nFolha,nFolhas,cCodAutSef,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,@nLine,@nBaseCol,@nBaseTxt,aUf)			
+			DnfNewIt(oDanfe, @nLine, @nBaseCol, @nBaseTxt, nFolha, nFolhas, @aColProd, aMensagem, nPosMsg, aTamCol)
+			
+			if nPosMsg > 0 .and. (!lVerso .or. (nFolha % 2 !=0) ) // Impressão no verso somente em folha par e sem mensagem complementar.
+				DnfNewInf(oDanfe,aMensagem,@nBaseTxt,@nBaseCol,@nLine,@nPosMsg,nFolha)
+			EndIf	
+
+			nL := 1
+			nLinha := 168
+			nFolha++   
+	Endif
+	/* 
+		Impressão dos itens da NFe
+	*/
+	RtcImpLinIt(oDanfe, nLinha, aAux, nY, 0, aTamCol, .T.)
+
+	nLinha := nLinha + RTCPASSO
+Next nY 
+
+/* Impressão de mensagem complementar, caso ainda não tenha finalizado */
+
+nLenMensagens := Len(aMensagem)
+While nPosMsg > 0 .and. nPosMsg <= nLenMensagens
+	oDanfe:EndPage()
+	oDanfe:StartPage()
+	nLinha    	:=	181                
+	DnfNewCab(oDanfe,nPosV,oNFe,oIdent,oEmitente,nFolha,nFolhas,cCodAutSef,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,@nLine,@nBaseCol,@nBaseTxt,aUf)
+	DnfNewInf(oDanfe,aMensagem,@nBaseTxt,@nBaseCol,@nLine,@nPosMsg,nFolha,.T.)
+	nFolha++
+EndDo
+
+nMaxItem :=  MAXITEMN
+
+/* Finaliza a Impressão */
+
+oDanfe:EndPage()
+
+/*------------------------------------------------------------------------------------------------
+	Tratamento para nao imprimir DANFEs diferentes na mesma folha, uma na FRENTE e outra no VERSO
+		quando MV_PAR05 =1 (frente e verso = sim)
+------------------------------------------------------------------------------------------------*/
+
+if lVerso .And. MV_PAR01 <> MV_PAR02 
+	If nFolhas %2 <> 0 
+		oDanfe:StartPage()
+		oDanfe:EndPage()
+	EndIf
+EndIf
+
+aSize(aTamCol, 0)
+aTamCol:= nil
+aSize(aSitTrib, 0)
+aSitTrib:= nil
+aSize(aSitSN, 0)
+aSitSN:= nil
+aSize(aTransp, 0)
+aTransp:= nil
+aSize(aDest, 0)
+aDest:= nil
+aSize(aRetirada, 0)
+aRetirada:= nil
+aSize(aEntrega, 0)
+aEntrega:= nil
+aSize(aHrEnt, 0)
+aHrEnt:= nil
+aSize(aFaturas, 0)
+aFaturas:= nil
+aSize(aItens, 0)
+aItens:= nil
+aSize(aISSQN, 0)
+aISSQN:= nil
+aSize(aSimpNac, 0)
+aSimpNac:= nil
+aSize(aTotais, 0)
+aTotais:= nil
+aSize(aAux, 0)
+aAux:= nil
+aSize(aUF, 0)
+aUF:= nil
+aSize(aMensagem, 0)
+aMensagem:= nil
+aSize(aEspVol, 0)
+aEspVol:= nil
+aSize(aResFisco, 0)
+aResFisco:= nil
+aSize(aEspecie, 0)
+aEspecie:= nil
+aSize(aIndImp, 0)
+aIndImp:= nil
+aSize(aIndAux, 0)
+aIndAux:= nil
+aSize(aCodONU, 0)
+aCodONU:= nil
+aSize(aAreaSB5, 0)
+aAreaSB5:= nil
+aSize(aAreaDY3, 0)
+aAreaDY3:= nil
+aSize(aMensONU, 0)
+aMensONU:= nil
+aSize(aAuxCom, 0)
+aAuxCom:= nil
+aSize(aItensAux, 0)
+aItensAux:= nil
+aSize(aArray, 0)
+aArray:= nil
+aSize(aMsgRet, 0)
+aMsgRet:= nil
+aSize(aMarca, 0)
+aMarca:= nil
+aSize(aNumeracao, 0)
+aNumeracao:= nil
+
+freeObj(oEmitente)
+oEmitente := nil
+freeObj(oIdent)
+oIdent := nil
+freeObj(oDestino)
+oDestino := nil
+freeObj(oTotal)
+oTotal := nil
+freeObj(oTransp)
+oTransp := nil
+freeObj(oDet)
+oDet := nil
+freeObj(oFatura)
+oFatura := nil
+freeObj(oImposto)
+oImposto := nil
+freeObj(oEntrega)
+oEntrega := nil
+freeObj(oRetirada)
+oRetirada := nil
+freeObj(oDPEC)
+oDPEC := nil
+freeObj(oNF)
+oNF := nil
+
+Return (.T.)
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} DnfNewCab
+Leiaute da NT 2026.010, usado quando dDataBase >= MV_DNF2026 (ver RtcDanfNov). Contem somente os ajustes do novo leiaute.
+A funcao DanfeCab permanece como no fonte original e atende o leiaute anterior.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nPosV, numeric, Mesmo parametro da funcao original
+@param oNFe, object, Mesmo parametro da funcao original
+@param oIdent, object, Mesmo parametro da funcao original
+@param oEmitente, object, No emit do XML da NF-e
+@param nFolha, numeric, Mesmo parametro da funcao original
+@param nFolhas, numeric, Mesmo parametro da funcao original
+@param cCodAutSef, character, Mesmo parametro da funcao original
+@param oNfeDPEC, object, Mesmo parametro da funcao original
+@param cCodAutDPEC, character, Mesmo parametro da funcao original
+@param cDtHrRecCab, character, Mesmo parametro da funcao original
+@param dDtReceb, date, Mesmo parametro da funcao original
+@param nLine, numeric, Mesmo parametro da funcao original
+@param nBaseCol, numeric, Mesmo parametro da funcao original
+@param nBaseTxt, numeric, Mesmo parametro da funcao original
+@param aUf, array, Mesmo parametro da funcao original
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function DnfNewCab(oDanfe,nPosV,oNFe,oIdent,oEmitente,nFolha,nFolhas,cCodAutSef,oNfeDPEC,cCodAutDPEC,cDtHrRecCab,dDtReceb,nLine,nBaseCol,nBaseTxt,aUf)
+
+Local cChaveCont := ""
+Local cDataEmi   := ""
+Local cTPEmis    := ""
+Local cValIcm    := ""
+Local cICMSp     := ""
+Local cICMSs     := ""
+Local cUF		 := ""
+Local cCNPJCPF	 := ""
+Local cLogo      := FisxLogo("1")
+Local lConverte  := GetNewPar("MV_CONVERT",.F.)
+Local lMv_Logod	 := If( GetNewPar("MV_LOGOD", "N" ) == "S", .T., .F. )
+Local cLogoD	 := ""
+
+Local cDescLogo		:= ""
+Local cGrpCompany	:= ""
+Local cCodEmpGrp	:= ""
+Local cUnitGrp		:= ""
+Local cFilGrp		:= ""
+
+Private oDPEC    := oNfeDPEC
+
+Default cCodAutSef := ""
+Default cCodAutDPEC:= ""
+Default cDtHrRecCab:= ""
+Default dDtReceb   := CToD("")
+
+nLine    := -42
+nBaseCol := 0
+
+oDanfe:Say(000, 802, Replicate("- ",150), oFont08N:oFont, , , 90)
+
+oDanfe:Box(000, RTCCANH, 524, 831)
+If Len(oEmitente:_xNome:Text) >= 50
+	oDanfe:Say(510, 816, "RECEBEMOS DE "+NoChar(oEmitente:_xNome:Text,lConverte), oFont07:oFont, , , 270 )
+	oDanfe:Say(510, 826, "OS PRODUTOS CONSTANTES DA NOTA FISCAL INDICADA AO LADO", oFont07:oFont, , , 270 )
+Else
+	oDanfe:Say(510, 816, "RECEBEMOS DE "+NoChar(oEmitente:_xNome:Text,lConverte)+" OS PRODUTOS CONSTANTES DA NOTA FISCAL INDICADA AO LADO", oFont07:oFont, , , 270 )
+EndIf
+	
+oDanfe:Box(300, 831, 524, 868)
+oDanfe:Say(510, 846, "DATA DE RECEBIMENTO", oFont07N:oFont, , , 270)
+
+oDanfe:Box(000, 831, 300, 868)
+oDanfe:Say(290, 846, "IDENTIFICAÇÃO E ASSINATURA DO RECEBEDOR", oFont07N:oFont, , , 270)
+
+oDanfe:Box(524, RTCCANH, RTCLIMV, 868)
+oDanfe:Say(608, 822, iif(lNFCE,"NFC-e","NF-e"), oFont08N:oFont, , , 270)
+oDanfe:Say(608, 836, "Nº "+StrZero(Val(oIdent:_NNf:Text),9), oFont08:oFont, , , 270)
+oDanfe:Say(608, 846, "SÉRIE "+SubStr(oIdent:_Serie:Text,1,3), oFont08:oFont, , , 270)
+
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro 1 IDENTIFICACAO DO EMITENTE                                      ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+
+nBaseTxt := 110
+oDanfe:Box(nLine+042,nBaseCol,nLine+139,380)
+oDanfe:Say(nLine+057,nBaseTxt, "Identificação do emitente",oFont12N:oFont)
+If len(oEmitente:_xNome:Text)>43
+	oDanfe:Say(nLine+070,nBaseTxt,SubStr(NoChar(oEmitente:_xNome:Text,lConverte),1,45), ValidDanfe(oDanfe:nDevice) )
+	oDanfe:Say(nLine+080,nBaseTxt,SubStr(NoChar(oEmitente:_xNome:Text,lConverte),46,45), ValidDanfe(oDanfe:nDevice) )
+Else
+	oDanfe:Say(nLine+070,nBaseTxt, NoChar(oEmitente:_xNome:Text,lConverte),ValidDanfe(oDanfe:nDevice))
+Endif
+If len(oEmitente:_xNome:Text)>45
+	oDanfe:Say(nLine+090,nBaseTxt, NoChar(oEmitente:_EnderEmit:_xLgr:Text,lConverte)+", "+oEmitente:_EnderEmit:_Nro:Text,oFont08N:oFont)
+Else
+	oDanfe:Say(nLine+080,nBaseTxt, NoChar(oEmitente:_EnderEmit:_xLgr:Text,lConverte)+", "+oEmitente:_EnderEmit:_Nro:Text,oFont08N:oFont)
+Endif
+If len(oEmitente:_xNome:Text)>45
+	If Type("oEmitente:_EnderEmit:_xCpl") <> "U"
+		oDanfe:Say(nLine+100,nBaseTxt, "Complemento: " + NoChar(oEmitente:_EnderEmit:_xCpl:TEXT,lConverte),oFont08N:oFont)
+		oDanfe:Say(nLine+110,nBaseTxt, NoChar(oEmitente:_EnderEmit:_xBairro:Text,lConverte)+" Cep:"+TransForm(IIF(Type("oEmitente:_EnderEmit:_Cep")=="U","",oEmitente:_EnderEmit:_Cep:Text),"@r 99999-999"),oFont08N:oFont)
+		oDanfe:Say(nLine+120,nBaseTxt, oEmitente:_EnderEmit:_xMun:Text+"/"+oEmitente:_EnderEmit:_UF:Text,oFont08N:oFont)
+		oDanfe:Say(nLine+130,nBaseTxt, "Fone: "+IIf(Type("oEmitente:_EnderEmit:_Fone")=="U","",oEmitente:_EnderEmit:_Fone:Text),oFont08N:oFont)
+	Else
+		oDanfe:Say(nLine+100,nBaseTxt, NoChar(oEmitente:_EnderEmit:_xBairro:Text,lConverte)+" Cep:"+TransForm(IIF(Type("oEmitente:_EnderEmit:_Cep")=="U","",oEmitente:_EnderEmit:_Cep:Text),"@r 99999-999"),oFont08N:oFont)
+		oDanfe:Say(nLine+110,nBaseTxt, oEmitente:_EnderEmit:_xMun:Text+"/"+oEmitente:_EnderEmit:_UF:Text,oFont08N:oFont)
+		oDanfe:Say(nLine+120,nBaseTxt, "Fone: "+IIf(Type("oEmitente:_EnderEmit:_Fone")=="U","",oEmitente:_EnderEmit:_Fone:Text),oFont08N:oFont)
+	EndIf
+	
+Else
+	If Type("oEmitente:_EnderEmit:_xCpl") <> "U"
+		oDanfe:Say(nLine+090,nBaseTxt, "Complemento: " + NoChar(oEmitente:_EnderEmit:_xCpl:TEXT,lConverte),oFont08N:oFont)
+		oDanfe:Say(nLine+100,nBaseTxt, NoChar(oEmitente:_EnderEmit:_xBairro:Text,lConverte)+" Cep:"+TransForm(IIF(Type("oEmitente:_EnderEmit:_Cep")=="U","",oEmitente:_EnderEmit:_Cep:Text),"@r 99999-999"),oFont08N:oFont)
+		oDanfe:Say(nLine+110,nBaseTxt, oEmitente:_EnderEmit:_xMun:Text+"/"+oEmitente:_EnderEmit:_UF:Text,oFont08N:oFont)
+		oDanfe:Say(nLine+120,nBaseTxt, "Fone: "+IIf(Type("oEmitente:_EnderEmit:_Fone")=="U","",oEmitente:_EnderEmit:_Fone:Text),oFont08N:oFont)
+	Else
+		oDanfe:Say(nLine+090,nBaseTxt, NoChar(oEmitente:_EnderEmit:_xBairro:Text,lConverte)+" Cep:"+TransForm(IIF(Type("oEmitente:_EnderEmit:_Cep")=="U","",oEmitente:_EnderEmit:_Cep:Text),"@r 99999-999"),oFont08N:oFont)
+		oDanfe:Say(nLine+100,nBaseTxt, oEmitente:_EnderEmit:_xMun:Text+"/"+oEmitente:_EnderEmit:_UF:Text,oFont08N:oFont)
+		oDanfe:Say(nLine+110,nBaseTxt, "Fone: "+IIf(Type("oEmitente:_EnderEmit:_Fone")=="U","",oEmitente:_EnderEmit:_Fone:Text),oFont08N:oFont)
+	EndIf
+Endif
+
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro 2                                                                ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+
+nBaseTxt := 390
+oDanfe:Box(nLine+042,380,nLine+139,532)
+	if oDanfe:nDevice == 2
+		oDanfe:Say(nLine+055,nBaseTxt+35, "DANFE",oFont12N:oFont)
+		oDanfe:Say(nLine+065,nBaseTxt+10, "DOCUMENTO AUXILIAR DA",oFont08:oFont)
+	else
+		oDanfe:Say(nLine+055,nBaseTxt+35, "DANFE",oFont18N:oFont)
+		oDanfe:Say(nLine+065,nBaseTxt+10, "DOCUMENTO AUXILIAR DA",oFont10:oFont)
+	endif
+
+if lNFCE
+	oDanfe:Say(nLine+075,nBaseTxt+10, "NOTA FISCAL DE CONSUMIDOR",oFont10:oFont)
+else
+	if oDanfe:nDevice == 2
+	 	oDanfe:Say(nLine+075,nBaseTxt+10, "NOTA FISCAL ELETRÔNICA",oFont08:oFont)
+	else
+		oDanfe:Say(nLine+075,nBaseTxt+10, "NOTA FISCAL ELETRÔNICA",oFont10:oFont)
+	endif
+endif
+if oDanfe:nDevice == 2
+	oDanfe:Say(nLine+085,nBaseTxt+15, "0-ENTRADA",oFont08:oFont)
+	oDanfe:Say(nLine+095,nBaseTxt+15, "1-SAÍDA"  ,oFont08:oFont)
+else
+	oDanfe:Say(nLine+085,nBaseTxt+15, "0-ENTRADA",oFont10:oFont)
+	oDanfe:Say(nLine+095,nBaseTxt+15, "1-SAÍDA"  ,oFont10:oFont)
+endif
+oDanfe:Box(nLine+078,nBaseTxt+70,nLine+092,nBaseTxt+85)
+oDanfe:Say(nLine+088,nBaseTxt+75, oIdent:_TpNf:Text,oFont10N:oFont)
+oDanfe:Say(nLine+110,nBaseTxt,"N. "+StrZero(Val(oIdent:_NNf:Text),9),oFont10N:oFont)
+oDanfe:Say(nLine+120,nBaseTxt,"SÉRIE "+SubStr(oIdent:_Serie:Text,1,3),oFont10N:oFont)
+oDanfe:Say(nLine+130,nBaseTxt,"FOLHA "+StrZero(nFolha,2)+"/"+StrZero(nFolhas,2),oFont10N:oFont)
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Logotipo                                     ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+If lMv_Logod
+	cGrpCompany	:= AllTrim(FWGrpCompany())
+	cCodEmpGrp	:= AllTrim(FWCodEmp())
+	cUnitGrp	:= AllTrim(FWUnitBusiness())
+	cFilGrp		:= AllTrim(FWFilial())
+
+	If !Empty(cUnitGrp)
+		cDescLogo	:= cGrpCompany + cCodEmpGrp + cUnitGrp + cFilGrp
+	Else
+		cDescLogo	:= cEmpAnt + cFilAnt
+	EndIf
+
+	cLogoD := GetSrvProfString("Startpath","") + "DANFE" + cDescLogo + ".BMP"
+	If !File(cLogoD)
+		cLogoD	:= GetSrvProfString("Startpath","") + "DANFE" + cEmpAnt + ".BMP"
+		If !File(cLogoD)
+			lMv_Logod := .F.
+		EndIf
+	EndIf	
+EndIf
+
+If nfolha>=1
+	If lMv_Logod
+		oDanfe:SayBitmap(005,005,cLogoD,095,096)
+	Else
+		oDanfe:SayBitmap(005,005,cLogo,095,096)
+	EndIf
+Endif
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Codigo de barra                                                         ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+
+nBaseTxt := 542
+oDanfe:Box(nLine+042,532,nLine+088,RTCCOLFIM)
+oDanfe:Box(nLine+075,532,nLine+077,RTCCOLFIM)
+oDanfe:Box(nLine+077,532,nLine+110,RTCCOLFIM)
+oDanfe:Box(nLine+105,532,nLine+139,RTCCOLFIM)
+oDanfe:Say(nLine+097,nBaseTxt,TransForm(SubStr(oNF:_InfNfe:_ID:Text,4),"@r XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX"),oFont10N:oFont)
+
+
+If nFolha >= 1
+	oDanfe:Say(nLine+087,nBaseTxt,"CHAVE DE ACESSO DA "+iif(lNFCE,"NFC-E","NF-E"),oFont09N:oFont)
+	nFontSize := 28
+	Iif(tssAlpha(SubStr(oNF:_InfNfe:_ID:Text,4)),oDanfe:Code128b(nLine+072,nBaseTxt,SubStr(oNF:_InfNfe:_ID:Text,4), 18 ),oDanfe:Code128C(nLine+072,nBaseTxt,SubStr(oNF:_InfNfe:_ID:Text,4), nFontSize ))
+EndIf
+
+If !Empty(cCodAutDPEC) .And. (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"4" .And. !lUsaColab
+	cDataEmi := Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",Substr(oNFe:_NFE:_INFNFE:_IDE:_DHEMI:Text,9,2),Substr(oNFe:_NFE:_INFNFE:_IDE:_DEMI:Text,9,2))
+	cTPEmis  := "4"
+	If Type("oDPEC:_ENVDPEC:_INFDPEC:_RESNFE") <> "U"
+		cUF      := aUF[aScan(aUF,{|x| x[1] == oDPEC:_ENVDPEC:_INFDPEC:_RESNFE:_UF:Text})][02]
+		cValIcm := StrZero(Val(StrTran(oDPEC:_ENVDPEC:_INFDPEC:_RESNFE:_VNF:TEXT,".","")),14)
+		cICMSp := iif(Val(oDPEC:_ENVDPEC:_INFDPEC:_RESNFE:_VICMS:TEXT)>0,"1","2")
+		cICMSs := iif(Val(oDPEC:_ENVDPEC:_INFDPEC:_RESNFE:_VST:TEXT)>0,"1","2")
+	ElseIf type ("oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST") <> "U" //EPEC NFE
+		If Type ("oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_UF:TEXT") <> "U"
+			cUF := aUF[aScan(aUF,{|x| x[1] == oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_UF:TEXT})][02]			
+		EndIf
+		If Type ("oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_VNF:TEXT") <> "U"
+			cValIcm := StrZero(Val(StrTran(oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_VNF:TEXT,".","")),14)
+		EndIf
+		If 	Type ("oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_VICMS:TEXT") <> "U"
+			cICMSp:= IIf(Val(oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_VICMS:TEXT) > 0,"1","2")
+		EndIf
+		If 	Type ("oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_VST:TEXT") <> "U"
+			cICMSs := IIf(Val(oDPEC:_EVENTO:_INFEVENTO:_DETEVENTO:_DEST:_VST:TEXT )> 0,"1","2")
+		EndIf	
+	EndIf
+ElseIF (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"25" .Or. ( (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"4" .And. lUsaColab .And. !Empty(cCodAutDPEC) )
+	cUF      := aUF[aScan(aUF,{|x| x[1] == oNFe:_NFE:_INFNFE:_DEST:_ENDERDEST:_UF:Text})][02]
+	cDataEmi := Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",Substr(oNFe:_NFE:_INFNFE:_IDE:_DHEMI:Text,9,2),Substr(oNFe:_NFE:_INFNFE:_IDE:_DEMI:Text,9,2))
+	cTPEmis  := oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT
+	cValIcm  := StrZero(Val(StrTran(oNFe:_NFE:_INFNFE:_TOTAL:_ICMSTOT:_VNF:TEXT,".","")),14)
+	cICMSp   := iif(Val(oNFe:_NFE:_INFNFE:_TOTAL:_ICMSTOT:_VICMS:TEXT)>0,"1","2")
+	cICMSs   :=iif(Val(oNFe:_NFE:_INFNFE:_TOTAL:_ICMSTOT:_VST:TEXT)>0,"1","2")
+EndIf
+If !Empty(cUF) .And. !Empty(cDataEmi) .And. !Empty(cTPEmis) .And. !Empty(cValIcm) .And. !Empty(cICMSp) .And. !Empty(cICMSs)
+	If Type("oNF:_InfNfe:_DEST:_CNPJ:Text")<>"U"
+		cCNPJCPF := oNF:_InfNfe:_DEST:_CNPJ:Text
+		If cUf == "99"
+			cCNPJCPF := PadL(alltrim(cCNPJCPF),14,"0")
+		EndIf
+	ElseIf Type("oNF:_INFNFE:_DEST:_CPF:Text")<>"U"
+		cCNPJCPF := oNF:_INFNFE:_DEST:_CPF:Text
+		cCNPJCPF := STRZERO(val(cCNPJCPF),14)
+	Else
+		cCNPJCPF := ""
+	EndIf
+	cChaveCont += cUF+cTPEmis+cCNPJCPF+cValIcm+cICMSp+cICMSs+cDataEmi
+	cChaveCont := cChaveCont+getDigVer(cChaveCont)
+EndIf
+
+If Empty(cChaveCont)
+	if oDanfe:nDevice == 2
+		oDanfe:Say(nLine+117,nBaseTxt,"Consulta de autenticidade no portal nacional da "+iif(lNFCE,"NFC-e","NF-e"),oFont09N:oFont)
+		oDanfe:Say(nLine+127,nBaseTxt,"www.nfe.fazenda.gov.br/portal ou no site da SEFAZ Autorizada",oFont09:oFont)
+	else
+		oDanfe:Say(nLine+117,nBaseTxt,"Consulta de autenticidade no portal nacional da "+iif(lNFCE,"NFC-e","NF-e"),oFont10:oFont)
+		oDanfe:Say(nLine+127,nBaseTxt,"www.nfe.fazenda.gov.br/portal ou no site da SEFAZ Autorizada",oFont10:oFont)
+	endif
+
+Endif
+
+If  !Empty(cCodAutDPEC)
+	oDanfe:Say(nLine+117,nBaseTxt,"Consulta de autenticidade no portal nacional da "+iif(lNFCE,"NFC-e","NF-e"),oFont10:oFont)
+	oDanfe:Say(nLine+127,nBaseTxt,"www.nfe.fazenda.gov.br/portal ou no site da SEFAZ Autorizada",oFont10:oFont)
+Endif
+
+
+// inicio do segundo codigo de barras ref. a transmissao CONTIGENCIA OFF LINE
+If !Empty(cChaveCont) .And. Empty(cCodAutDPEC) .And. !(Val(SubStr(oNF:_INFNFE:_IDE:_SERIE:TEXT,1,3)) >= 900)
+	If !Empty(cChaveCont)
+		nFontSize := 28
+		Iif(tssAlpha(cChaveCont),oDanfe:Code128b(nLine+135,nBaseTxt,cChaveCont, 18 ),oDanfe:Code128C(nLine+135,nBaseTxt,cChaveCont, nFontSize ))
+	EndIf
+EndIf
+
+
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro 4   NATUREZA DA OPERACAO /  DADOS NFE / DPEC                     ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+nBaseTxt := nBaseCol + 4
+oDanfe:Box(nLine+139,nBaseCol,nLine+154,532)
+oDanfe:Box(nLine+139,532,nLine+154,RTCCOLFIM)
+
+oDanfe:Say(nLine+145,nBaseTxt,"NATUREZA DA OPERAÇÃO",oFont08N:oFont)
+oDanfe:Say(nLine+152,nBaseTxt,oIdent:_NATOP:TEXT,oFont08:oFont)
+If(!Empty(cCodAutDPEC))
+	oDanfe:Say(nLine+145,540,"NÚMERO DE REGISTRO DPEC",oFont08N:oFont)
+	
+Endif
+If(((Val(SubStr(oNF:_INFNFE:_IDE:_SERIE:TEXT,1,3)) >= 900).And.(oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"2") .Or. (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"1|6|7")
+	oDanfe:Say(nLine+145,540,"PROTOCOLO DE AUTORIZAÇÃO DE USO",oFont08N:oFont)
+Endif
+If((oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"25")
+	oDanfe:Say(nLine+145,540,"DADOS DA "+iif(lNFCE,"NFC-E","NF-E"),oFont08N:oFont)
+Endif
+oDanfe:Say(nLine+152,540,IIF(!Empty(cCodAutDPEC),cCodAutDPEC+" "+AllTrim(IIF(!Empty(dDtReceb),ConvDate(DTOS(dDtReceb)),Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",ConvDate(oNF:_InfNfe:_IDE:_DHEMI:Text),ConvDate(oNF:_InfNfe:_IDE:_DEMI:Text))))+" "+AllTrim(cDtHrRecCab),IIF(!Empty(cCodAutSef) .And. ((Val(SubStr(oNF:_INFNFE:_IDE:_SERIE:TEXT,1,3)) >= 900).And.(oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"2") .Or. (oNFe:_NFE:_INFNFE:_IDE:_TPEMIS:TEXT)$"1|6|7",cCodAutSef+" "+AllTrim(IIF(!Empty(dDtReceb),ConvDate(DTOS(dDtReceb)),Iif(oNF:_INFNFE:_VERSAO:TEXT >= "3.10",ConvDate(oNF:_InfNfe:_IDE:_DHEMI:Text),ConvDate(oNF:_InfNfe:_IDE:_DEMI:Text))))+" "+AllTrim(cDtHrRecCab),TransForm(cChaveCont,"@r XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX"))),oFont08:oFont)
+nFolha++
+
+//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+//³Quadro 5                                                                ³
+//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+oDanfe:Box(nLine+154,nBaseCol,nLine+169,280)
+oDanfe:Box(nLine+154,280,nLine+169,532)
+oDanfe:Box(nLine+154,532,nLine+169,RTCCOLFIM)
+oDanfe:Say(nLine+160,nBaseTxt,"INSCRIÇÃO ESTADUAL",oFont08N:oFont)
+oDanfe:Say(nLine+167,nBaseTxt,IIf(Type("oEmitente:_IE:TEXT")<>"U",oEmitente:_IE:TEXT,""),oFont08:oFont)
+oDanfe:Say(nLine+160,290,"INSC.ESTADUAL DO SUBST.TRIB.",oFont08N:oFont)
+oDanfe:Say(nLine+167,292,IIf(Type("oEmitente:_IEST:TEXT")<>"U",oEmitente:_IEST:TEXT,""),oFont08:oFont)
+oDanfe:Say(nLine+160,542,"CNPJ/CPF",oFont08N:oFont)
+
+Do Case
+	Case Type("oEmitente:_CNPJ")=="O"
+		cAux := TransForm(oEmitente:_CNPJ:TEXT,"@R! AA.AAA.AAA/AAAA-AA")
+	Case Type("oEmitente:_CPF")=="O"
+		cAux := TransForm(oEmitente:_CPF:TEXT,"@r 999.999.999-99")
+	OtherWise
+		cAux := Space(14)
+EndCase
+oDanfe:Say(nLine+167,542,cAux,oFont08:oFont)
+
+//Linha_CRT (127-142)
+RtcImpCRT(oDanfe, 127, 0, 532, RTCCOLFIM, oEmitente, .T.)
+
+Return()
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} DnfNewIt
+Leiaute da NT 2026.010, usado quando dDataBase >= MV_DNF2026 (ver RtcDanfNov). Contem somente os ajustes do novo leiaute.
+A funcao DanfeIT permanece como no fonte original e atende o leiaute anterior.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param nLine, numeric, Mesmo parametro da funcao original
+@param nBaseCol, numeric, Mesmo parametro da funcao original
+@param nBaseTxt, numeric, Mesmo parametro da funcao original
+@param nFolha, numeric, Mesmo parametro da funcao original
+@param nFolhas, numeric, Mesmo parametro da funcao original
+@param aColProd, array, Mesmo parametro da funcao original
+@param aMensagem, array, Mesmo parametro da funcao original
+@param nPosMsg, numeric, Mesmo parametro da funcao original
+@param aTamCol, array, Larguras das 8 colunas do Quadro_Itens
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function DnfNewIt(oDanfe, nLine, nBaseCol, nBaseTxt, nFolha, nFolhas, aColProd, aMensagem, nPosMsg, aTamCol)
+
+	Local nAux  	:= 0
+	Local nX    	:= 0
+	Local nTitulo	:= 0
+	Local nTopo 	:= 0
+	Local nBottom	:= 0
+	Local cMVCODREG	:= Alltrim( SuperGetMV("MV_CODREG", ," ") )
+	Local lVerso	:= (MV_PAR05 == 1 .And. (nFolha % 2) == 0)
+
+	// NT 2026.010: linhas absolutas; Titulo_Quadro horizontal e cabecalho de 8 colunas (altura 11)
+	If nFolha == 1
+		If nMAXITEM <> 0
+			nTitulo := 440+nAjustaPro
+			nTopo   := 442+nAjustaPro
+			nBottom := 527
+		EndIf
+	Else
+		nTitulo := 148
+		nTopo   := 150
+		If nPosMsg > 0 .Or. lVerso
+			nBottom := 386
+		Else
+			nBottom := 616
+		EndIf
+	EndIf
+
+	If nBottom > 0
+		aColProd := {}
+		nAux     := nBaseCol
+		For nX := 1 To 8
+			AADD(aColProd, {nAux, nAux + aTamCol[nX]})
+			nAux += aTamCol[nX]
+		Next nX
+
+		oDanfe:Say(nTitulo,002,"DADOS DOS PRODUTOS / SERVIÇOS",oFont08N:oFont)
+		RtcCabIt(oDanfe, nTopo, nBottom, nBaseCol, aTamCol, cMVCODREG, .T.)
+	EndIf
+
+Return
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} DnfNewInf
+Leiaute da NT 2026.010, usado quando dDataBase >= MV_DNF2026 (ver RtcDanfNov). Contem somente os ajustes do novo leiaute.
+A funcao DanfeInfC permanece como no fonte original e atende o leiaute anterior.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@param oDanfe, object, Objeto FWMSPrinter da impressao
+@param aMensagem, array, Mesmo parametro da funcao original
+@param nBaseTxt, numeric, Mesmo parametro da funcao original
+@param nBaseCol, numeric, Mesmo parametro da funcao original
+@param nLine, numeric, Mesmo parametro da funcao original
+@param nPosMsg, numeric, Mesmo parametro da funcao original
+@param nFolha, numeric, Mesmo parametro da funcao original
+@param lComplemento, logical, Mesmo parametro da funcao original
+@return Nil
+/*/
+//-------------------------------------------------------------------
+Static Function DnfNewInf(oDanfe,aMensagem,nBaseTxt,nBaseCol,nLine,nPosMsg, nFolha,lComplemento,cQrCode )
+	Local cLogoTotvs 		:= "Powered_by_TOTVS.bmp"
+	Local cStartPath 		:= GetSrvProfString("Startpath","")
+	Local lQRCode			:= .F.
+	Local nColFisco			:= 550
+	Local nColFimFis		:= RTCCOLFIM
+	Local nX				:= 0	
+	Local nLin				:= 0
+	Default lComplemento := .F.
+	Default cQrCode := ""
+
+	If nFolha == 1
+		// Quadro_Dados_Adicionais (linhas absolutas): sem QR 000-550 e 550-798; com QR 000-430, 430-678 e QR em 678-798
+		lQRCode := !Empty(cQrCode)
+		If lQRCode
+			nColFisco  := 430
+			nColFimFis := 678
+		EndIf
+		oDanfe:Say(533,002,"DADOS ADICIONAIS",oFont08N:oFont)
+		oDanfe:Box(535,000,616,nColFisco)
+		oDanfe:Say(544,002,"INFORMAÇÕES COMPLEMENTARES",oFont08N:oFont)
+		nLenMensagens:= Len(aMensagem)
+		nLin:= 556
+		For nX := 1 To Min(nLenMensagens, MAXMSG)
+			if aMensagem[nX][2]
+				oDanfe:Say(nLin,002,aMensagem[nX][1],oFont07N:oFont)
+			else
+				oDanfe:Say(nLin,002,aMensagem[nX][1],oFont07:oFont)
+			endIf
+			nLin:= nLin+10
+		Next nX
+		If Nx <= nLenMensagens 
+			nPosMsg := Nx
+		else 
+			nPosMsg := 0 
+		EndIf 
+		oDanfe:Box(535,nColFisco,616,nColFimFis)
+		oDanfe:Say(544,nColFisco+2,"RESERVADO AO FISCO",oFont08N:oFont)
+		If lQRCode
+			RtcImpQR(oDanfe, 535, 616, 678, RTCCOLFIM, cQrCode, .T.)
+		EndIf
+		//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+		//³Logotipo Rodape
+		//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+		if file(cLogoTotvs) .or. Resource2File ( cLogoTotvs, cStartPath+cLogoTotvs )
+			oDanfe:SayBitmap(617,806,cLogoTotvs,62,10)
+		endif	
+		nLenMensagens:= Len(aResFisco)
+		nLin:= 556
+		For nX := 1 To Min(nLenMensagens, MAXMSG)
+			oDanfe:Say(nLin,nColFisco+2,aResFisco[nX],oFont08:oFont)
+			nLin:= nLin+10
+		Next
+	ElseIf nFolha >= 2
+		if lComplemento
+			nLine -= 208
+		else
+			nLine :=  0
+		endif	
+		oDanfe:Say(nLine+395,002,"DADOS ADICIONAIS",oFont08N:oFont)
+		oDanfe:Box(nLine+397,000,MAXBOXV,550)
+		oDanfe:Say(nLine+406,002,"INFORMAÇÕES COMPLEMENTARES",oFont08N:oFont)
+		nLenMensagens:= Len(aMensagem)
+		nLin:= nLine+416
+		For nX := nPosMsg To Min(nLenMensagens,(nPosMsg-1)+MAXMSG2)
+			if aMensagem[nX][2]
+				oDanfe:Say(nLin,002,aMensagem[nX][1],oFont07N:oFont)
+			else
+				oDanfe:Say(nLin,002,aMensagem[nX][1],oFont07:oFont)
+			endIf
+			nLin:= nLin+10
+		Next nX
+		If Nx <= nLenMensagens 
+			nPosMsg := Nx
+		else 
+			nPosMsg := 0 
+		EndIf 
+		oDanfe:Box(nLine+397,550,MAXBOXV,RTCCOLFIM)
+		oDanfe:Say(nLine+406,552,"RESERVADO AO FISCO",oFont08N:oFont)
+		//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+		//³Logotipo Rodape
+		//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+		if file(cLogoTotvs) .or. Resource2File ( cLogoTotvs, cStartPath+cLogoTotvs )
+			oDanfe:SayBitmap(617,806,cLogoTotvs,62,10)
+		endif
+	EndIf
+Return
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} RtcDanfNov
+Indica se o DANFE sai no leiaute da NT 2026.010: dDataBase >= MV_DNF2026 (tipo D, padrao 01/12/2026). Parametro ausente, vazio ou invalido assume 01/12/2026. O resultado e guardado por filial + data base (variaveis Static __cDnfKey e __lDnfNov), para ler o parametro uma unica vez por lote.
+@type Static Function
+@author l.barbosa
+@since 19/11/2026
+@return lNovo, logical, .T. quando dDataBase >= MV_DNF2026
+/*/
+//-------------------------------------------------------------------
+Static Function RtcDanfNov()
+
+    Local cKey := cFilAnt + DToS(dDataBase)
+    Local dPad := SToD("20261201")
+    Local dIni := dPad
+    Local xPar := Nil
+
+    If cKey == __cDnfKey
+        Return __lDnfNov
+    EndIf
+
+    xPar := SuperGetMV("MV_DNF2026", .F., dPad)
+    Do Case
+        Case ValType(xPar) == "D" .And. !Empty(xPar)
+            dIni := xPar
+        Case ValType(xPar) == "C" .And. !Empty(xPar)
+            If "/" $ xPar
+                dIni := CToD(AllTrim(xPar))
+            Else
+                dIni := SToD(AllTrim(xPar))
+            EndIf
+            If Empty(dIni)
+                dIni := dPad
+            EndIf
+    EndCase
+
+    __cDnfKey := cKey
+    __lDnfNov := dDataBase >= dIni
+
+Return __lDnfNov
