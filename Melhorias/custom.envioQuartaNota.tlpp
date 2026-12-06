@@ -1,0 +1,807 @@
+#include "totvs.ch"
+#include "tlpp-core.th"
+#include "FWMVCDef.ch"
+
+namespace custom.cobranca
+using namespace helper.sendEmail
+
+/*/{Protheus.doc} cobraQuartaNota
+Rotina de cobrança de quartas notas pendentes.
+@type user function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+/*/
+User Function cobraQuartaNota()
+	Local aDados := {} As Array
+	Private cAlias := "" As Character
+
+	aDados := queryQuartaNota()
+	SelecionarEmpresas(aDados)
+Return
+
+/*/{Protheus.doc} queryQuartaNota
+Consulta os clientes com pendências de quarta nota.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@database Oracle
+@return array, Clientes com pendências
+/*/
+Static Function queryQuartaNota() As Array
+	Local cQuery := "" As Character
+	Local aDados := {} As Array
+	Local aArea := FWGetArea() As Array
+
+	If Empty(cAlias)
+		cAlias := GetNextAlias()
+	EndIf
+
+	cQuery := " SELECT DISTINCT "
+	cQuery += "        SA1.A1_COD, "
+	cQuery += "        SA1.A1_LOJA, "
+	cQuery += "        SA1.A1_NOME, "
+	cQuery += "        SA1.A1_CGC, "
+	cQuery += "        SA1.A1_ZEML4NF "
+	cQuery += " FROM " + RetSqlName("SD1") + " SD1 "
+	cQuery += " INNER JOIN " + RetSqlName("SBF") + " SBF "
+	cQuery += "     ON SBF.BF_FILIAL = SD1.D1_FILIAL "
+	cQuery += "     AND SBF.BF_LOTECTL = SD1.D1_LOTECTL "
+	cQuery += "     AND SBF.R_E_C_N_O_ = ( "
+	cQuery += "         SELECT MAX(B2.R_E_C_N_O_) "
+	cQuery += "         FROM " + RetSqlName("SBF") + " B2 "
+	cQuery += "         WHERE B2.BF_FILIAL = SBF.BF_FILIAL "
+	cQuery += "         AND B2.BF_LOTECTL = SBF.BF_LOTECTL "
+	cQuery += "         AND B2.D_E_L_E_T_ = ' ' "
+	cQuery += "     ) "
+	cQuery += " INNER JOIN " + RetSqlName("SA1") + " SA1 "
+	cQuery += "     ON TRIM(SA1.A1_CGC) = TRIM(SBF.BF_LOCALIZ) "
+	cQuery += "     AND SA1.D_E_L_E_T_ = ' ' "
+	cQuery += "     AND SA1.A1_FILIAL = '" + xFilial("SA1") + "' "
+	cQuery += "     AND SA1.A1_ZCOB4NF = 'S' "
+	cQuery += " WHERE SD1.D_E_L_E_T_ = ' ' "
+	cQuery += " AND SD1.D1_FILIAL = '" + xFilial("SD1") + "' "
+	cQuery += " AND SD1.D1_TIPO = 'N' "
+	cQuery += " AND TRIM(SD1.D1_LOTECTL) IS NOT NULL "
+	cQuery += " AND SUBSTR(SBF.BF_PRODUTO, 1, 2) IN ('01', '99') "
+	cQuery += " AND NOT EXISTS ( "
+	cQuery += "     SELECT 1 "
+	cQuery += "     FROM " + RetSqlName("SD1") + " NF4 "
+	cQuery += "     WHERE NF4.D_E_L_E_T_ = ' ' "
+	cQuery += "     AND NF4.D1_FILIAL = SD1.D1_FILIAL "
+	cQuery += "     AND NF4.D1_FORNECE = SA1.A1_COD "
+	cQuery += "     AND NF4.D1_LOJA = SA1.A1_LOJA "
+	cQuery += "     AND NF4.D1_TIPO = 'B' "
+	cQuery += "     AND NF4.D1_LOTECTL = SD1.D1_LOTECTL "
+	cQuery += " ) "
+	cQuery += " ORDER BY SA1.A1_COD, SA1.A1_LOJA "
+
+	cQuery := ChangeQuery(cQuery)
+	dbUseArea(.T., "TOPCONN", TcGenQry(,,cQuery), cAlias, .F., .T.)
+
+	While !(cAlias)->(Eof())
+		AAdd(aDados, {AllTrim((cAlias)->A1_COD), ;
+			AllTrim((cAlias)->A1_LOJA), ;
+			AllTrim((cAlias)->A1_NOME), ;
+			AllTrim((cAlias)->A1_CGC), ;
+			AllTrim((cAlias)->A1_ZEML4NF)})
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+	cAlias := ""
+	FWRestArea(aArea)
+Return aDados
+
+/*/{Protheus.doc} queryLotesPendentes
+Consulta os lotes pendentes de quarta nota por cliente e loja.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@database Oracle
+@param cCod, character, Código do cliente
+@param cLoja, character, Loja do cliente
+@return array, Lotes pendentes
+/*/
+Static Function queryLotesPendentes(cCod As Character, cLoja As Character) As Array
+	Local cQuery := "" As Character
+	Local cAliasLotes := GetNextAlias() As Character
+	Local aLotes := {} As Array
+	Local aArea := FWGetArea() As Array
+
+	cQuery := " SELECT DISTINCT "
+	cQuery += "        SD1.D1_LOTECTL, "
+	cQuery += "        SD1.D1_LOTEFOR, "
+	cQuery += "        SD1.D1_DOC, "
+	cQuery += "        SD1.D1_SERIE, "
+	cQuery += "        SD1.D1_EMISSAO, "
+	cQuery += "        SBF.BF_PRODUTO "
+	cQuery += " FROM " + RetSqlName("SD1") + " SD1 "
+	cQuery += " INNER JOIN " + RetSqlName("SBF") + " SBF "
+	cQuery += "     ON SBF.BF_FILIAL = SD1.D1_FILIAL "
+	cQuery += "     AND SBF.BF_LOTECTL = SD1.D1_LOTECTL "
+	cQuery += "     AND SBF.R_E_C_N_O_ = ( "
+	cQuery += "         SELECT MAX(B2.R_E_C_N_O_) "
+	cQuery += "         FROM " + RetSqlName("SBF") + " B2 "
+	cQuery += "         WHERE B2.BF_FILIAL = SBF.BF_FILIAL "
+	cQuery += "         AND B2.BF_LOTECTL = SBF.BF_LOTECTL "
+	cQuery += "         AND B2.D_E_L_E_T_ = ' ' "
+	cQuery += "     ) "
+	cQuery += " INNER JOIN " + RetSqlName("SA1") + " SA1 "
+	cQuery += "     ON TRIM(SA1.A1_CGC) = TRIM(SBF.BF_LOCALIZ) "
+	cQuery += "     AND SA1.D_E_L_E_T_ = ' ' "
+	cQuery += "     AND SA1.A1_FILIAL = '" + xFilial("SA1") + "' "
+	cQuery += "     AND SA1.A1_ZCOB4NF = 'S' "
+	cQuery += "     AND SA1.A1_COD = '" + StrTran(cCod, "'", "''") + "' "
+	cQuery += "     AND SA1.A1_LOJA = '" + StrTran(cLoja, "'", "''") + "' "
+	cQuery += " WHERE SD1.D_E_L_E_T_ = ' ' "
+	cQuery += " AND SD1.D1_FILIAL = '" + xFilial("SD1") + "' "
+	cQuery += " AND SD1.D1_TIPO = 'N' "
+	cQuery += " AND TRIM(SD1.D1_LOTECTL) IS NOT NULL "
+	cQuery += " AND SUBSTR(SBF.BF_PRODUTO, 1, 2) IN ('01', '99') "
+	cQuery += " AND NOT EXISTS ( "
+	cQuery += "     SELECT 1 "
+	cQuery += "     FROM " + RetSqlName("SD1") + " NF4 "
+	cQuery += "     WHERE NF4.D_E_L_E_T_ = ' ' "
+	cQuery += "     AND NF4.D1_FILIAL = SD1.D1_FILIAL "
+	cQuery += "     AND NF4.D1_FORNECE = SA1.A1_COD "
+	cQuery += "     AND NF4.D1_LOJA = SA1.A1_LOJA "
+	cQuery += "     AND NF4.D1_TIPO = 'B' "
+	cQuery += "     AND NF4.D1_LOTECTL = SD1.D1_LOTECTL "
+	cQuery += " ) "
+	cQuery += " ORDER BY SD1.D1_LOTECTL "
+
+	cQuery := ChangeQuery(cQuery)
+	dbUseArea(.T., "TOPCONN", TcGenQry(,,cQuery), cAliasLotes, .F., .T.)
+
+	While !(cAliasLotes)->(Eof())
+		AAdd(aLotes, {AllTrim((cAliasLotes)->D1_LOTECTL), ;
+			AllTrim((cAliasLotes)->D1_LOTEFOR), ;
+			AllTrim((cAliasLotes)->D1_DOC), ;
+			AllTrim((cAliasLotes)->D1_SERIE), ;
+			DToC(SToD((cAliasLotes)->D1_EMISSAO)), ;
+			AllTrim((cAliasLotes)->BF_PRODUTO)})
+
+		(cAliasLotes)->(DbSkip())
+	EndDo
+
+	(cAliasLotes)->(DbCloseArea())
+	FWRestArea(aArea)
+Return aLotes
+
+/*/{Protheus.doc} SelecionarEmpresas
+Controla a seleção de clientes e a navegação entre páginas.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param aDados, array, Clientes com pendências
+/*/
+Static Function SelecionarEmpresas(aDados As Array)
+	Local aSelecionados := {} As Array
+	Local nPagina := 1 As Numeric
+	Local nPorPagina := 50 As Numeric
+	Local nTotal := Len(aDados) As Numeric
+	Local nPaginas := 0 As Numeric
+	Local nAcao := 0 As Numeric
+
+	If Empty(aDados)
+		FWAlertInfo("Nenhum registro encontrado.", "Aviso")
+		Return
+	EndIf
+
+	nPaginas := Int((nTotal + nPorPagina - 1) / nPorPagina)
+	aSelecionados := Array(nTotal)
+	AFill(aSelecionados, .F.)
+
+	While .T.
+		nAcao := exibirPagina(aDados, aSelecionados, nPagina, nPaginas, nPorPagina)
+
+		Do Case
+		Case nAcao == 0
+			Exit
+		Case nAcao == 1
+			nPagina := Max(1, nPagina - 1)
+		Case nAcao == 2
+			nPagina := Min(nPaginas, nPagina + 1)
+		EndCase
+	EndDo
+Return
+
+/*/{Protheus.doc} exibirPagina
+Exibe a tela de cobrança com os clientes da página atual.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param aDados, array, Clientes com pendências
+@param aSelecionados, array, Controle das marcações
+@param nPagina, numeric, Página atual
+@param nPaginas, numeric, Total de páginas
+@param nPorPagina, numeric, Registros por página
+@return numeric, Ação de navegação
+@obs 0 - Fechar; 1 - Anterior; 2 - Próxima.
+/*/
+Static Function exibirPagina(aDados As Array, aSelecionados As Array, nPagina As Numeric, nPaginas As Numeric, nPorPagina As Numeric) As Numeric
+	Local aArea := FWGetArea() As Array
+	Local aCampos := {} As Array
+	Local aColunas := {} As Array
+	Local aTela := FWGetDialogSize() As Array
+	Local cAliasTmp := GetNextAlias() As Character
+	Local cMarca := "" As Character
+	Local cPagina := "" As Character
+	Local nAcao := 0 As Numeric
+	Local nI := 0 As Numeric
+	Local nInicio := ((nPagina - 1) * nPorPagina) + 1 As Numeric
+	Local nFim := Min(nInicio + nPorPagina - 1, Len(aDados)) As Numeric
+	Local nAltura := Int((aTela[3] - aTela[1]) / 2) As Numeric
+	Local nLargura := Int((aTela[4] - aTela[2]) / 2) As Numeric
+
+	Local oDlg As Object
+	Local oPanel As Object
+	Local oBrowse As Object
+	Local oTempTable As Object
+	Local oBtnEnviar As Object
+	Local oBtnCancel As Object
+	Local oBtnDetalhes As Object
+	Local oBtnAnt As Object
+	Local oBtnProx As Object
+
+	AAdd(aCampos, {"MARK", "C", 2, 0})
+	AAdd(aCampos, {"INDICE", "N", 10, 0})
+	AAdd(aCampos, {"CODIGO", "C", TamSX3("A1_COD")[1], 0})
+	AAdd(aCampos, {"LOJA", "C", TamSX3("A1_LOJA")[1], 0})
+	AAdd(aCampos, {"NOME", "C", TamSX3("A1_NOME")[1], 0})
+	AAdd(aCampos, {"CNPJ", "C", TamSX3("A1_CGC")[1], 0})
+	AAdd(aCampos, {"EMAIL", "C", TamSX3("A1_ZEML4NF")[1], 0})
+
+	oTempTable := FWTemporaryTable():New(cAliasTmp)
+	oTempTable:SetFields(aCampos)
+	oTempTable:Create()
+
+	For nI := nInicio To nFim
+		RecLock(cAliasTmp, .T.)
+		(cAliasTmp)->MARK := Space(2)
+		(cAliasTmp)->INDICE := nI
+		(cAliasTmp)->CODIGO := aDados[nI][1]
+		(cAliasTmp)->LOJA := aDados[nI][2]
+		(cAliasTmp)->NOME := aDados[nI][3]
+		(cAliasTmp)->CNPJ := aDados[nI][4]
+		(cAliasTmp)->EMAIL := aDados[nI][5]
+		(cAliasTmp)->(MsUnlock())
+	Next nI
+
+	(cAliasTmp)->(DbGoTop())
+
+	DEFINE MSDIALOG oDlg TITLE "Cobrança de quarta nota" FROM aTela[1], aTela[2] TO aTela[3], aTela[4] PIXEL
+
+	oPanel := TPanel():New(5, 5, "", oDlg,,,,,, nLargura - 10, nAltura - 35)
+
+	AAdd(aColunas, {"Código", "CODIGO", "C", TamSX3("A1_COD")[1], 0})
+	AAdd(aColunas, {"Loja", "LOJA", "C", TamSX3("A1_LOJA")[1], 0})
+	AAdd(aColunas, {"Nome", "NOME", "C", TamSX3("A1_NOME")[1], 0})
+	AAdd(aColunas, {"CNPJ", "CNPJ", "C", TamSX3("A1_CGC")[1], 0})
+	AAdd(aColunas, {"E-mail", "EMAIL", "C", TamSX3("A1_ZEML4NF")[1], 0})
+
+	oBrowse := FWMarkBrowse():New()
+	oBrowse:SetOwner(oPanel)
+	oBrowse:SetAlias(cAliasTmp)
+	oBrowse:SetTemporary(.T.)
+	oBrowse:SetDescription("Clientes com quarta nota pendente")
+	oBrowse:SetIgnoreARotina(.T.)
+	oBrowse:SetFields(aColunas)
+	oBrowse:SetFieldMark("MARK")
+	oBrowse:Activate()
+
+	cMarca := oBrowse:Mark()
+	(cAliasTmp)->(DbGoTop())
+
+	While !(cAliasTmp)->(Eof())
+		If aSelecionados[(cAliasTmp)->INDICE]
+			RecLock(cAliasTmp, .F.)
+			(cAliasTmp)->MARK := cMarca
+			(cAliasTmp)->(MsUnlock())
+		EndIf
+		(cAliasTmp)->(DbSkip())
+	EndDo
+
+	(cAliasTmp)->(DbGoTop())
+	oBrowse:Refresh()
+
+	cPagina := "Página " + AllTrim(Str(nPagina)) + " de " + AllTrim(Str(nPaginas))
+	cPagina += " | Registros " + AllTrim(Str(nInicio)) + " a " + AllTrim(Str(nFim))
+	cPagina += " de " + AllTrim(Str(Len(aDados)))
+
+	@ nAltura - 25, 5 BUTTON oBtnAnt PROMPT "Anterior" SIZE 60, 15 OF oDlg PIXEL ACTION (nAcao := 1, oDlg:End())
+	@ nAltura - 25, 70 BUTTON oBtnProx PROMPT "Próxima" SIZE 60, 15 OF oDlg PIXEL ACTION (nAcao := 2, oDlg:End())
+	@ nAltura - 22, 140 SAY cPagina SIZE Max(40, nLargura - 350), 12 OF oDlg PIXEL
+
+	@ nAltura - 25, nLargura - 205 BUTTON oBtnDetalhes PROMPT "Detalhes" SIZE 60, 15 OF oDlg PIXEL ACTION exibirDetalhes(cAliasTmp)
+	@ nAltura - 25, nLargura - 135 BUTTON oBtnCancel PROMPT "Cancelar" SIZE 60, 15 OF oDlg PIXEL ACTION (nAcao := 0, oDlg:End())
+	@ nAltura - 25, nLargura - 65 BUTTON oBtnEnviar PROMPT "Enviar" SIZE 60, 15 OF oDlg PIXEL ACTION confirmarEnvio(aDados, aSelecionados, cAliasTmp, oBrowse, oBtnEnviar)
+
+	If nPagina == 1
+		oBtnAnt:Disable()
+	EndIf
+
+	If nPagina == nPaginas
+		oBtnProx:Disable()
+	EndIf
+
+	ACTIVATE MSDIALOG oDlg CENTERED
+
+	If nAcao != 0
+		cMarca := oBrowse:Mark()
+		(cAliasTmp)->(DbGoTop())
+
+		While !(cAliasTmp)->(Eof())
+			aSelecionados[(cAliasTmp)->INDICE] := (cAliasTmp)->MARK == cMarca
+			(cAliasTmp)->(DbSkip())
+		EndDo
+	EndIf
+
+	oTempTable:Delete()
+	FWRestArea(aArea)
+Return nAcao
+
+/*/{Protheus.doc} exibirDetalhes
+Consulta as pendências do cliente posicionado no browse.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param cAliasTmp, character, Alias da tabela temporária
+/*/
+Static Function exibirDetalhes(cAliasTmp As Character)
+	Local aArea := FWGetArea() As Array
+	Local aAreaTmp := (cAliasTmp)->(FWGetArea()) As Array
+	Local aCliente := {} As Array
+	Local aLotes := {} As Array
+
+	If (cAliasTmp)->(Eof())
+		FWAlertWarning("Selecione um cliente para visualizar os detalhes.", "Atenção")
+		FWRestArea(aAreaTmp)
+		FWRestArea(aArea)
+		Return
+	EndIf
+
+	aCliente := {AllTrim((cAliasTmp)->CODIGO), ;
+		AllTrim((cAliasTmp)->LOJA), ;
+		AllTrim((cAliasTmp)->NOME), ;
+		AllTrim((cAliasTmp)->CNPJ), ;
+		AllTrim((cAliasTmp)->EMAIL)}
+
+	aLotes := queryLotesPendentes(aCliente[1], aCliente[2])
+
+	If Empty(aLotes)
+		FWAlertInfo("O cliente " + aCliente[3] + " não possui mais quartas notas pendentes.", "Pendências regularizadas")
+	Else
+		AAdd(aCliente, aLotes)
+		modalDetalhes(aCliente)
+	EndIf
+
+	FWRestArea(aAreaTmp)
+	FWRestArea(aArea)
+Return
+
+/*/{Protheus.doc} modalDetalhes
+Exibe os dados do cliente e seus lotes pendentes.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param aCliente, array, Dados do cliente e lotes pendentes
+/*/
+Static Function modalDetalhes(aCliente As Array)
+	Local aArea := FWGetArea() As Array
+	Local aTela := FWGetDialogSize() As Array
+	Local aLotes := aCliente[6] As Array
+	Local aCampos := {} As Array
+	Local aColunas := {} As Array
+	Local cAliasDet := GetNextAlias() As Character
+	Local cEmail := aCliente[5] As Character
+	Local cCliente := "Cliente: " + aCliente[3] As Character
+	Local cCodigo := "Código: " + aCliente[1] + " | Loja: " + aCliente[2] As Character
+	Local cCNPJ := "CNPJ: " + aCliente[4] As Character
+	Local cTotal := "Total de registros pendentes: " + AllTrim(Str(Len(aLotes))) As Character
+	Local nAltura := Int((aTela[3] - aTela[1]) * 0.80) As Numeric
+	Local nLargura := Int((aTela[4] - aTela[2]) * 0.90) As Numeric
+	Local nAltUtil := Int(nAltura / 2) As Numeric
+	Local nLargUtil := Int(nLargura / 2) As Numeric
+	Local nI := 0 As Numeric
+
+	Local oDlg As Object
+	Local oPanel As Object
+	Local oBrowse As Object
+	Local oTempTable As Object
+	Local oBtnFechar As Object
+	Local oColuna As Object
+
+	If Empty(cEmail)
+		cEmail := "Não cadastrado"
+	EndIf
+
+	cEmail := "E-mail de cobrança: " + cEmail
+
+	AAdd(aCampos, {"LOTECTR", "C", TamSX3("D1_LOTECTL")[1], 0})
+	AAdd(aCampos, {"LOTECLI", "C", TamSX3("D1_LOTEFOR")[1], 0})
+	AAdd(aCampos, {"NOTA", "C", TamSX3("D1_DOC")[1], 0})
+	AAdd(aCampos, {"SERIE", "C", TamSX3("D1_SERIE")[1], 0})
+	AAdd(aCampos, {"EMISSAO", "C", 10, 0})
+	AAdd(aCampos, {"PRODUTO", "C", TamSX3("BF_PRODUTO")[1], 0})
+
+	oTempTable := FWTemporaryTable():New(cAliasDet)
+	oTempTable:SetFields(aCampos)
+	oTempTable:Create()
+
+	For nI := 1 To Len(aLotes)
+		RecLock(cAliasDet, .T.)
+		(cAliasDet)->LOTECTR := aLotes[nI][1]
+		(cAliasDet)->LOTECLI := aLotes[nI][2]
+		(cAliasDet)->NOTA := aLotes[nI][3]
+		(cAliasDet)->SERIE := aLotes[nI][4]
+		(cAliasDet)->EMISSAO := aLotes[nI][5]
+		(cAliasDet)->PRODUTO := aLotes[nI][6]
+		(cAliasDet)->(MsUnlock())
+	Next nI
+
+	(cAliasDet)->(DbGoTop())
+
+	DEFINE MSDIALOG oDlg TITLE "Detalhes das quartas notas pendentes" FROM 0, 0 TO nAltura, nLargura PIXEL
+
+	@ 8, 10 SAY cCliente SIZE nLargUtil - 20, 12 OF oDlg PIXEL
+	@ 22, 10 SAY cCodigo SIZE nLargUtil - 20, 12 OF oDlg PIXEL
+	@ 36, 10 SAY cCNPJ SIZE nLargUtil - 20, 12 OF oDlg PIXEL
+	@ 50, 10 SAY cEmail SIZE nLargUtil - 20, 12 OF oDlg PIXEL
+	@ 64, 10 SAY cTotal SIZE nLargUtil - 20, 12 OF oDlg PIXEL
+
+	oPanel := TPanel():New(80, 5, "", oDlg,,,,,, nLargUtil - 10, nAltUtil - 115)
+
+	oColuna := FWBrwColumn():New()
+	oColuna:SetTitle("Lote Centrasa")
+	oColuna:SetData({|| (cAliasDet)->LOTECTR})
+	oColuna:SetType("C")
+	oColuna:SetSize(15)
+	AAdd(aColunas, oColuna)
+
+	oColuna := FWBrwColumn():New()
+	oColuna:SetTitle("Lote Cliente")
+	oColuna:SetData({|| (cAliasDet)->LOTECLI})
+	oColuna:SetType("C")
+	oColuna:SetSize(25)
+	AAdd(aColunas, oColuna)
+
+	oColuna := FWBrwColumn():New()
+	oColuna:SetTitle("NF de Entrada")
+	oColuna:SetData({|| (cAliasDet)->NOTA})
+	oColuna:SetType("C")
+	oColuna:SetSize(15)
+	AAdd(aColunas, oColuna)
+
+	oColuna := FWBrwColumn():New()
+	oColuna:SetTitle("Série")
+	oColuna:SetData({|| (cAliasDet)->SERIE})
+	oColuna:SetType("C")
+	oColuna:SetSize(6)
+	AAdd(aColunas, oColuna)
+
+	oColuna := FWBrwColumn():New()
+	oColuna:SetTitle("Emissão")
+	oColuna:SetData({|| (cAliasDet)->EMISSAO})
+	oColuna:SetType("C")
+	oColuna:SetSize(12)
+	AAdd(aColunas, oColuna)
+
+	oColuna := FWBrwColumn():New()
+	oColuna:SetTitle("Produto")
+	oColuna:SetData({|| (cAliasDet)->PRODUTO})
+	oColuna:SetType("C")
+	oColuna:SetSize(20)
+	AAdd(aColunas, oColuna)
+
+	oBrowse := FWBrowse():New()
+	oBrowse:SetOwner(oPanel)
+	oBrowse:SetAlias(cAliasDet)
+	oBrowse:SetDataTable(.T.)
+	oBrowse:SetDescription("Lotes com quarta nota pendente")
+	oBrowse:SetColumns(aColunas)
+	oBrowse:Activate()
+
+	@ nAltUtil - 25, nLargUtil - 65 BUTTON oBtnFechar PROMPT "Fechar" SIZE 60, 15 OF oDlg PIXEL ACTION oDlg:End()
+
+	ACTIVATE MSDIALOG oDlg CENTERED
+
+	oTempTable:Delete()
+	FWRestArea(aArea)
+Return
+
+/*/{Protheus.doc} confirmarEnvio
+Confirma o envio e prepara os destinatários das cobranças.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param aDados, array, Clientes com pendências
+@param aSelecionados, array, Controle das marcações
+@param cAliasTmp, character, Alias da tabela temporária
+@param oBrowse, object, Browse de clientes
+@param oBtnEnviar, object, Botão de envio
+/*/
+Static Function confirmarEnvio(aDados As Array, aSelecionados As Array, cAliasTmp As Character, oBrowse As Object, oBtnEnviar As Object)
+	Local aArea := FWGetArea() As Array
+	Local aAreaTmp := (cAliasTmp)->(FWGetArea()) As Array
+	Local aEnvio := {} As Array
+	Local aSemEmail := {} As Array
+	Local aCliente := {} As Array
+	Local cMarca := oBrowse:Mark() As Character
+	Local cMensagem := "" As Character
+	Local cEmail := "" As Character
+	Local nTotal := 0 As Numeric
+	Local nEnviados := 0 As Numeric
+	Local nIgnorados := 0 As Numeric
+	Local nFalhas := 0 As Numeric
+	Local nResultado := 0 As Numeric
+	Local nI := 0 As Numeric
+	Local nIndice := 0 As Numeric
+
+	(cAliasTmp)->(DbGoTop())
+
+	While !(cAliasTmp)->(Eof())
+		aSelecionados[(cAliasTmp)->INDICE] := (cAliasTmp)->MARK == cMarca
+		(cAliasTmp)->(DbSkip())
+	EndDo
+
+	For nI := 1 To Len(aSelecionados)
+		If aSelecionados[nI]
+			nTotal++
+		EndIf
+	Next nI
+
+	If nTotal == 0
+		FWAlertWarning("Nenhum cliente foi selecionado para envio.", "Atenção")
+		FWRestArea(aAreaTmp)
+		FWRestArea(aArea)
+		Return
+	EndIf
+
+	If !MsgYesNo("Deseja confirmar o envio da cobrança de quarta nota para " + AllTrim(Str(nTotal)) + " cliente(s)?", "Confirmação de envio")
+		FWRestArea(aAreaTmp)
+		FWRestArea(aArea)
+		Return
+	EndIf
+
+	oBtnEnviar:Disable()
+
+	For nI := 1 To Len(aSelecionados)
+		If !aSelecionados[nI]
+			Loop
+		EndIf
+
+		aCliente := AClone(aDados[nI])
+		cEmail := AllTrim(aCliente[5])
+
+		If Empty(cEmail)
+			cEmail := solicitarEmail(aCliente[3])
+		EndIf
+
+		If Empty(cEmail)
+			AAdd(aSemEmail, {aCliente[1], aCliente[2], aCliente[3]})
+			Loop
+		EndIf
+
+		aCliente[5] := cEmail
+		AAdd(aEnvio, {nI, aCliente})
+	Next nI
+
+	For nI := 1 To Len(aEnvio)
+		nIndice := aEnvio[nI][1]
+		aCliente := aEnvio[nI][2]
+		nResultado := enviarCobranca(aCliente)
+
+		Do Case
+		Case nResultado == 1
+			nEnviados++
+			aSelecionados[nIndice] := .F.
+		Case nResultado == 2
+			nIgnorados++
+		Otherwise
+			nFalhas++
+		EndCase
+	Next nI
+
+	(cAliasTmp)->(DbGoTop())
+
+	While !(cAliasTmp)->(Eof())
+		RecLock(cAliasTmp, .F.)
+
+		If aSelecionados[(cAliasTmp)->INDICE]
+			(cAliasTmp)->MARK := cMarca
+		Else
+			(cAliasTmp)->MARK := Space(2)
+		EndIf
+
+		(cAliasTmp)->(MsUnlock())
+		(cAliasTmp)->(DbSkip())
+	EndDo
+
+	FWRestArea(aAreaTmp)
+	oBrowse:Refresh()
+
+	If !Empty(aSemEmail)
+		cMensagem := "A cobrança não foi enviada para os seguintes clientes, pois nenhum e-mail foi informado:" + CRLF + CRLF
+
+		For nI := 1 To Len(aSemEmail)
+			cMensagem += aSemEmail[nI][1] + " - " + aSemEmail[nI][2] + " - " + aSemEmail[nI][3] + CRLF
+		Next nI
+
+		FWAlertWarning(cMensagem, "Clientes sem e-mail de cobrança")
+	EndIf
+
+	cMensagem := "Processamento concluído." + CRLF + CRLF
+	cMensagem += "Clientes selecionados: " + AllTrim(Str(nTotal)) + CRLF
+	cMensagem += "Envios confirmados: " + AllTrim(Str(nEnviados)) + CRLF
+
+	If !Empty(aSemEmail)
+		cMensagem += "Clientes sem e-mail: " + AllTrim(Str(Len(aSemEmail))) + CRLF
+	EndIf
+
+	If nIgnorados > 0
+		cMensagem += "Clientes sem pendências: " + AllTrim(Str(nIgnorados)) + CRLF
+	EndIf
+
+	If nFalhas > 0
+		cMensagem += "Envios não confirmados: " + AllTrim(Str(nFalhas)) + CRLF
+	EndIf
+
+	Do Case
+	Case nEnviados > 0 .And. nFalhas == 0
+		FWAlertSuccess(cMensagem, "Envios realizados com sucesso")
+	Case nEnviados == 0
+		FWAlertWarning(cMensagem, "Nenhum envio confirmado")
+	Otherwise
+		FWAlertWarning(cMensagem, "Resultado do processamento")
+	EndCase
+
+	oBtnEnviar:Enable()
+	FWRestArea(aAreaTmp)
+	FWRestArea(aArea)
+Return
+
+/*/{Protheus.doc} enviarCobranca
+Envia a cobrança de quarta nota para o cliente.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param aCliente, array, Dados do cliente
+@return numeric, Resultado do envio
+@obs 0 - Não confirmado; 1 - Confirmado; 2 - Sem pendências.
+/*/
+Static Function enviarCobranca(aCliente As Array) As Numeric
+	Local oEmail As Object
+	Local aLotes := {} As Array
+	Local cEmail := AllTrim(aCliente[5]) As Character
+	Local nRetorno := 0 As Numeric
+	Local xEnvio
+
+	If Empty(cEmail)
+		Return 0
+	EndIf
+
+	aLotes := queryLotesPendentes(aCliente[1], aCliente[2])
+
+	If Empty(aLotes)
+		Return 2
+	EndIf
+
+	AAdd(aCliente, aLotes)
+
+	oEmail := Email():New()
+	oEmail:SetMailData(cEmail, "Cobrança de quarta nota")
+	oEmail:SetBody(createBody(aCliente))
+	xEnvio := oEmail:sendEmail()
+
+	If ValType(xEnvio) == "L"
+		If xEnvio
+			nRetorno := 1
+		EndIf
+	EndIf
+
+	FreeObj(oEmail)
+Return nRetorno
+
+/*/{Protheus.doc} solicitarEmail
+Solicita o e-mail de cobrança quando não cadastrado.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param cNome, character, Nome do cliente
+@return character, E-mail informado
+/*/
+Static Function solicitarEmail(cNome As Character) As Character
+	Local cEmail := "" As Character
+	Local xEmail
+
+	xEmail := FWInputBox("O e-mail de cobrança do cliente " + cNome + " está em branco. Informe o e-mail para envio:", Space(200))
+
+	If ValType(xEmail) == "C"
+		cEmail := AllTrim(xEmail)
+	EndIf
+Return cEmail
+
+/*/{Protheus.doc} createBody
+Monta o conteúdo HTML da cobrança com os lotes pendentes.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param aCliente, array, Dados do cliente e lotes pendentes
+@return character, Corpo do e-mail em HTML
+/*/
+Static Function createBody(aCliente As Array) As Character
+	Local cBody := "" As Character
+	Local aLotes := aCliente[6] As Array
+	Local nI := 0 As Numeric
+
+	cBody := "<html>"
+	cBody += "<body style='font-family:Arial,sans-serif;font-size:14px;color:#333333;'>"
+	cBody += "<h2 style='color:#24476B;'>Pendências de quarta nota</h2>"
+	cBody += "<p>Prezados,</p>"
+	cBody += "<p>Identificamos pendências relacionadas ao recebimento da quarta nota fiscal referente aos materiais abaixo.</p>"
+	cBody += "<p><b>Cliente:</b> " + htmlEscape(aCliente[3]) + "<br>"
+	cBody += "<b>CNPJ:</b> " + htmlEscape(aCliente[4]) + "<br>"
+	cBody += "<b>Total de registros pendentes:</b> " + AllTrim(Str(Len(aLotes))) + "</p>"
+
+	cBody += "<table style='border-collapse:collapse;width:100%;font-size:12px;' border='1' cellpadding='8'>"
+	cBody += "<thead><tr style='background-color:#24476B;color:#FFFFFF;'>"
+	cBody += "<th>Lote Centrasa</th>"
+	cBody += "<th>Lote Cliente</th>"
+	cBody += "<th>NF de Entrada</th>"
+	cBody += "<th>Série</th>"
+	cBody += "<th>Emissão</th>"
+	cBody += "<th>Produto</th>"
+	cBody += "</tr></thead><tbody>"
+
+	For nI := 1 To Len(aLotes)
+		If Mod(nI, 2) == 0
+			cBody += "<tr style='background-color:#F2F4F6;'>"
+		Else
+			cBody += "<tr style='background-color:#FFFFFF;'>"
+		EndIf
+
+		cBody += "<td>" + htmlEscape(aLotes[nI][1]) + "</td>"
+		cBody += "<td>" + htmlEscape(aLotes[nI][2]) + "</td>"
+		cBody += "<td>" + htmlEscape(aLotes[nI][3]) + "</td>"
+		cBody += "<td>" + htmlEscape(aLotes[nI][4]) + "</td>"
+		cBody += "<td>" + htmlEscape(aLotes[nI][5]) + "</td>"
+		cBody += "<td>" + htmlEscape(aLotes[nI][6]) + "</td></tr>"
+	Next nI
+
+	cBody += "</tbody></table>"
+	cBody += "<p>Solicitamos, por gentileza, o envio das respectivas notas fiscais para regularização das pendências.</p>"
+	cBody += "<p>Caso os documentos já tenham sido encaminhados, solicitamos a gentileza de reenviá-los ou informar os respectivos números.</p>"
+	cBody += "<p>Atenciosamente,<br><b>CENTRASA</b><br>Centro de Serviços do Aço</p>"
+	cBody += "<hr><p style='font-size:11px;color:#777777;'>Mensagem gerada automaticamente pelo sistema.</p>"
+	cBody += "</body></html>"
+Return cBody
+
+/*/{Protheus.doc} htmlEscape
+Trata caracteres especiais para utilização no HTML.
+@type static function
+@author Matheus Santos
+@since 06/12/2026
+@version 1.0
+@param cTexto, character, Texto original
+@return character, Texto tratado
+/*/
+Static Function htmlEscape(cTexto As Character) As Character
+	cTexto := StrTran(cTexto, "&", "&amp;")
+	cTexto := StrTran(cTexto, "<", "&lt;")
+	cTexto := StrTran(cTexto, ">", "&gt;")
+	cTexto := StrTran(cTexto, Chr(34), "&quot;")
+	cTexto := StrTran(cTexto, Chr(39), "&#39;")
+Return cTexto

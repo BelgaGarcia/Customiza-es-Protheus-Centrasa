@@ -1,0 +1,159 @@
+#include "totvs.ch"
+namespace helper.sendEmail
+Class Email
+	Public data cFileEv
+	Public data cTo
+	Public data cSubject
+	Public data cBody
+	Public data cAccountSmtp
+	Public data cPasswordSmtp
+	Public data cFunName
+
+
+	Public Method New()
+	Public Method CreateBody()
+	Public Method SetMailData( _cTo, _cSubject)
+	Public Method AddAttachment(_cFileEnv)
+	Public Method SetBody(_cBody)
+	Public Method SendEmail()
+End Class
+
+
+Method New() Class Email
+	::cFileEv :=''
+	::cTo :=''
+	::cSubject :=''
+	::cBody :=''
+	::cFunName:= FunName()
+	::cAccountSmtp  := GetMv("MV_ZSMACNT",,"")
+	::cPasswordSmtp  := GetMv("MV_ZSMPSW ",,"")
+
+
+Return
+Method SetMailData(_cTo, _cSubject) Class Email
+	::cTo := _cTo
+	::cSubject := _cSubject
+Return
+Method AddAttachment(_cFileEnv) Class Email
+	::cFileEv := _cFileEnv
+Return
+Method CreateBody() Class Email
+	::cBody :="<html>"
+	::cBody += "<head>"
+	::cBody += "<meta Charset='UTF-8'>"
+	::cBody += "<style>"
+	::cBody += "table, th, td { border: 1px solid black; border-collapse: collapse; }"
+	::cBody += "th, td { padding: 5px; text-align: left; }"
+	::cBody += "</style>"
+	::cBody += "</head>"
+	::cBody += "<body>"
+	::cBody += "<font size='4' face='Arial' color='Green'><b><center>Mensagem Eletrônica - Citopharma</b></center></font>"
+	::cBody += "<font size='3' face='Arial'>Olá,</font>"
+	::cBody += "<p><font size='3' face='Arial'>Segue anexo o relatório de vendas por atendente (30 dias).</font></p>"
+	::cBody += "<p></p>
+	::cBody += "<font size='3' face='Arial'>--</font><br>"
+	::cBody += "</body>"
+	::cBody +="</html>"
+Return
+Method SetBody(_cBody) Class Email
+	::cBody:=_cBody
+Return
+Method SendEmail() Class Email
+	Local oMessage
+	Local xRet
+	Local cMsg:=""
+	Local oServer:=tMailManager():New()
+	Local lRetorno:=.F.
+
+
+	oMessage := TMailMessage():New()
+	oMessage:Clear()
+	oMessage:cTo := ::cTo
+	oMessage:cSubject := ::cSubJect
+	oMessage:cFrom := "daniel.cruz@centrasa.com.br"
+	oMessage:cBody := ::cBody
+	If !Empty(::cFileEv)
+		xRet := oMessage:AttachFile( ::cFileEv )
+		if xRet < 0
+			cMsg := "Could not attach file " + ::cFileEv
+			If IsBlind()
+				U_ParLog(::cFunName, "Could not initialize SMTP server: " + oServer:GetErrorString( xRet ))
+			EndIf
+			conout( cMsg )
+			return .F.
+		endif
+	EndIf
+	oServer:SetUseSSL( .T. )
+
+
+
+
+	xRet := oServer:Init( "", "smtp.task.com.br", ::cAccountSmtp, ::cPasswordSmtp, 0, 465 )
+	if xRet != 0
+		cMsg := "Could not initialize SMTP server: " + oServer:GetErrorString( xRet )
+		If IsBlind()
+			U_ParLog(::cFunName, "Could not initialize SMTP server: " + oServer:GetErrorString( xRet ))
+		EndIf
+		conout( cMsg )
+		return .F.
+	endif
+
+
+	xRet := oServer:SetSMTPTimeout( 60 )
+	if xRet != 0
+		cMsg := "Could not set " + cProtocol + " timeout to " + cValToChar( nTimeout )
+		If IsBlind()
+			U_ParLog(::cFunName, "Could not set " + cProtocol + " timeout to " + cValToChar( nTimeout ))
+		EndIf
+		conout( cMsg )
+	endif
+
+
+	xRet := oServer:SMTPConnect()
+	if xRet <> 0
+		cMsg := "Could not connect on SMTP server: " + oServer:GetErrorString( xRet )
+		If IsBlind()
+			U_ParLog(::cFunName, "Could not connect on SMTP server: " + oServer:GetErrorString( xRet ))
+		EndIf
+		conout( cMsg )
+		return .F.
+	endif
+
+
+	xRet := oServer:SmtpAuth( ::cAccountSmtp, ::cPasswordSmtp )
+	if xRet <> 0
+		cMsg := "Could not authenticate on SMTP server: " + oServer:GetErrorString( xRet )
+		If IsBlind()
+			U_ParLog(::cFunName, "Could not authenticate on SMTP server: " + oServer:GetErrorString( xRet ))
+		EndIf
+		conout( cMsg )
+		oServer:SMTPDisconnect()
+		return .F.
+	endif
+
+
+	xRet := oMessage:Send( oServer )
+	lRetorno := (xRet == 0)
+
+	if xRet <> 0
+		cMsg := "Could not send message: " + oServer:GetErrorString( xRet )
+		If IsBlind()
+			U_ParLog(::cFunName, "Could not send message: " + oServer:GetErrorString( xRet ))
+		EndIf
+		conout( cMsg )
+	endif
+
+
+	xRet := oServer:SMTPDisconnect()
+	if xRet <> 0
+		cMsg := "Could not disconnect from SMTP server: " + oServer:GetErrorString( xRet )
+		If IsBlind()
+			U_ParLog(::cFunName, "Could not disconnect from SMTP server: " + oServer:GetErrorString( xRet ))
+		EndIf
+		conout( cMsg )
+	endif
+
+
+Return lRetorno
+
+
