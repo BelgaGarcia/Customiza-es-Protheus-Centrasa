@@ -70,7 +70,7 @@ Method SendEmail() Class Email
 	oMessage:Clear()
 	oMessage:cTo := ::cTo
 	oMessage:cSubject := ::cSubJect
-	oMessage:cFrom := "daniel.cruz@centrasa.com.br"
+	oMessage:cFrom := "cpd@centrasa.com.br"
 	oMessage:cBody := ::cBody
 	If !Empty(::cFileEv)
 		xRet := oMessage:AttachFile( ::cFileEv )

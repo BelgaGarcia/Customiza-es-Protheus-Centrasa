@@ -1,0 +1,141 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "protheus.ch"
+
+#define CLR_KD_FUNDO 16250871
+
+namespace custom.kardex
+
+/*/{Protheus.doc} saldoLote
+
+Tela de filtros do Kardex de lotes.
+
+@type Function
+@author Centrasa
+@since 12/12/2026
+@version P12
+/*/
+User Function saldoLote()
+	Local aArea := FWGetArea() as array
+
+	Private cFiltroId       := Space(TamSx3("B8_LOTECTL")[1]) as character
+	Private cFiltroInspecao := Space(TamSx3("B8_LOTEFOR")[1]) as character
+	Private cFiltroOp       := Space(TamSx3("D4_OP")[1])      as character
+	Private cFiltroNf       := Space(TamSx3("D1_DOC")[1])     as character
+	Private cFiltroCliente  := Space(TamSx3("A1_COD")[1])     as character
+	Private cFiltroLoja     := Space(TamSx3("A1_LOJA")[1])    as character
+
+	Private oGetId          := Nil as object
+	Private oGetInspecao    := Nil as object
+	Private oGetOp          := Nil as object
+	Private oGetNf          := Nil as object
+	Private oGetCliente     := Nil as object
+	Private oGetLoja        := Nil as object
+
+	If telaFiltros()
+		custom.kardex.resultado.U_saldoLote(;
+			AllTrim(cFiltroId),;
+			AllTrim(cFiltroInspecao),;
+			AllTrim(cFiltroOp),;
+			AllTrim(cFiltroNf),;
+			AllTrim(cFiltroCliente),;
+			AllTrim(cFiltroLoja))
+	EndIf
+
+	FWRestArea(aArea)
+Return
+
+/*/
+Monta a primeira tela da rotina.
+/*/
+Static Function telaFiltros()
+	Local oDialogo    := Nil as object
+	Local oPainel     := Nil as object
+	Local oCabecalho  := Nil as object
+	Local oFonte      := Nil as object
+	Local oFonteTitulo:= Nil as object
+	Local lConfirmado := .F. as logical
+
+	oDialogo := FWDialogModal():New()
+	oDialogo:SetEscClose(.T.)
+	oDialogo:SetTitle("Kardex de lotes")
+	oDialogo:SetSize(245, 720)
+	oDialogo:CreateDialog()
+	oDialogo:AddCloseButton(Nil, "Cancelar")
+	oDialogo:AddButton("Limpar filtros", {|| limparFiltros()}, "Limpar filtros",,.T.,.F.,.T.,)
+	oDialogo:AddOkButton({|| lConfirmado := validaFiltros(), ;
+		IIf(lConfirmado, oDialogo:oOwner:End(), Nil)}, "Consultar")
+
+	oPainel := TPanel():New(,,,oDialogo:GetPanelMain())
+	oPainel:Align := CONTROL_ALIGN_ALLCLIENT
+	oCabecalho := TPanel():New(000, 000, "", oPainel,,.F.,.F.,,CLR_KD_FUNDO,690,045,.F.,.F.)
+	oCabecalho:Align := CONTROL_ALIGN_TOP
+
+	oFonte       := TFont():New("Segoe UI",0,-13,,.F.,0,,400,.F.,.F.,,,,,,)
+	oFonteTitulo := TFont():New("Segoe UI Semibold",0,-18,,.T.,0,,700,.F.,.F.,,,,,,)
+
+	TSay():New(008, 018, {|| "Consulta de rastreabilidade"}, oCabecalho,,oFonteTitulo,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_KD_FUNDO,300,012)
+	TSay():New(025, 018, {|| "Informe um ou mais filtros para localizar os saldos por lote."}, oCabecalho,,oFonte,.F.,.F.,.F.,.T.,CLR_GRAY,CLR_KD_FUNDO,470,010)
+
+	TSay():New(058, 020, {|| "ID"},       oPainel,,oFonte,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,200,008)
+	TSay():New(058, 250, {|| "Inspecao"}, oPainel,,oFonte,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,200,008)
+	TSay():New(058, 480, {|| "Ordem de producao"}, oPainel,,oFonte,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,200,008)
+
+	oGetId       := TGet():New(070,020,{|u| If(PCount()>0,cFiltroId:=u,cFiltroId)},oPainel,200,011,"@!",,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cFiltroId",,)
+	oGetInspecao := TGet():New(070,250,{|u| If(PCount()>0,cFiltroInspecao:=u,cFiltroInspecao)},oPainel,200,011,"@!",,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cFiltroInspecao",,)
+	oGetOp       := TGet():New(070,480,{|u| If(PCount()>0,cFiltroOp:=u,cFiltroOp)},oPainel,190,011,"@!",,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"SC2","cFiltroOp",,)
+
+	TSay():New(105, 020, {|| "Nota fiscal"}, oPainel,,oFonte,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,200,008)
+	TSay():New(105, 250, {|| "Cliente"},     oPainel,,oFonte,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,150,008)
+	TSay():New(105, 430, {|| "Loja"},        oPainel,,oFonte,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_WHITE,070,008)
+
+	oGetNf      := TGet():New(117,020,{|u| If(PCount()>0,cFiltroNf:=u,cFiltroNf)},oPainel,200,011,"@!",,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"SF1","cFiltroNf",,)
+	oGetCliente := TGet():New(117,250,{|u| If(PCount()>0,cFiltroCliente:=u,cFiltroCliente)},oPainel,150,011,"@!",,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"SA1","cFiltroCliente",,,,.T.)
+	oGetLoja    := TGet():New(117,430,{|u| If(PCount()>0,cFiltroLoja:=u,cFiltroLoja)},oPainel,070,011,"@!",,CLR_BLACK,CLR_WHITE,,,,.T.,"",,,.F.,.F.,,.F.,.F.,"","cFiltroLoja",,)
+
+	TSay():New(158,020,{|| "Os filtros preenchidos serao combinados na consulta."},oPainel,,oFonte,.F.,.F.,.F.,.T.,CLR_GRAY,CLR_WHITE,500,010)
+
+	oDialogo:Activate()
+Return lConfirmado
+
+/*/
+Limpa todos os campos sem fechar a tela.
+/*/
+Static Function limparFiltros()
+	cFiltroId       := Space(TamSx3("B8_LOTECTL")[1])
+	cFiltroInspecao := Space(TamSx3("B8_LOTEFOR")[1])
+	cFiltroOp       := Space(TamSx3("D4_OP")[1])
+	cFiltroNf       := Space(TamSx3("D1_DOC")[1])
+	cFiltroCliente  := Space(TamSx3("A1_COD")[1])
+	cFiltroLoja     := Space(TamSx3("A1_LOJA")[1])
+
+	oGetId:Refresh()
+	oGetInspecao:Refresh()
+	oGetOp:Refresh()
+	oGetNf:Refresh()
+	oGetCliente:Refresh()
+	oGetLoja:Refresh()
+	oGetId:SetFocus()
+Return
+
+/*/
+Valida os dados antes de abrir a tela de resultados.
+/*/
+Static Function validaFiltros()
+	Local lTemFiltro := !Empty(AllTrim(cFiltroId))       .Or. ;
+		!Empty(AllTrim(cFiltroInspecao)) .Or. ;
+		!Empty(AllTrim(cFiltroOp))       .Or. ;
+		!Empty(AllTrim(cFiltroNf))       .Or. ;
+		!Empty(AllTrim(cFiltroCliente))
+
+	If Empty(AllTrim(cFiltroCliente)) .And. !Empty(AllTrim(cFiltroLoja))
+		FWAlertWarning("Informe o cliente para filtrar a loja.", "Kardex")
+		Return .F.
+	EndIf
+
+	If !lTemFiltro
+		FWAlertWarning("Informe ao menos um filtro para realizar a consulta.", "Kardex")
+		Return .F.
+	EndIf
+Return .T.
+

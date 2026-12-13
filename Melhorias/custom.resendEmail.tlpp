@@ -1,0 +1,857 @@
+#include "totvs.ch"
+#include "tlpp-core.th"
+#include "rptdef.ch"
+
+namespace custom.email
+
+#define RESEND_LOG_PREFIX       "[ZRNFXML] "
+#define STATUS_AUTHORIZED       "100"
+#define STATUS_AUTHORIZED_LATE  "150"
+
+User Function resendEmail()
+	Local aArea := FWGetArea() As Array
+	Local cXmlPath := "" As Character
+	Local cPdfPath := "" As Character
+
+	executeResend(Alias(), @cXmlPath, @cPdfPath)
+	deleteTemporaryFile(cXmlPath)
+	deleteTemporaryFile(cPdfPath)
+	FWRestArea(aArea)
+Return
+
+Static Function executeResend(cSourceAlias As Character, cXmlPath As Character, cPdfPath As Character) As Logical
+	Local cChave := "" As Character
+	Local cSelectedKey := "" As Character
+	Local cProtocolo := "" As Character
+	Local cEmail := "" As Character
+	Local cNota := "" As Character
+	Local cSerie := "" As Character
+	Local cErro := "" As Character
+	Local nOperacao := 0 As Numeric
+	Local lEnviado := .F. As Logical
+
+	If !requestInvoiceData(cSourceAlias, @cNota, @cSerie, @cSelectedKey)
+		Return .F.
+	EndIf
+
+	If !prepareAuthorizedAttachment(@cNota, @cSerie, cSelectedKey, @cChave, @cProtocolo, @cXmlPath, @nOperacao, @cErro)
+		FWAlertError(cErro, "Falha ao preparar o XML")
+		Return .F.
+	EndIf
+
+	If !requestRecipient(cNota, cSerie, @cEmail)
+		Return .F.
+	EndIf
+
+	If !confirmResend(cNota, cSerie, cChave, cProtocolo, cEmail)
+		Return .F.
+	EndIf
+
+	If !generateDanfe(cNota, cSerie, nOperacao, cXmlPath, @cPdfPath, @cErro)
+		FWAlertError(cErro, "Falha ao gerar o DANFE")
+		Return .F.
+	EndIf
+
+	lEnviado := sendInvoice(cEmail, cNota, cSerie, cChave, cProtocolo, cXmlPath, cPdfPath)
+	showSendResult(lEnviado, cEmail, cChave)
+Return lEnviado
+
+Static Function requestInvoiceData(;
+	cSourceAlias As Character, ;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cSelectedKey As Character) As Logical
+
+	If !getSelectedInvoice(cSourceAlias, @cNota, @cSerie, @cSelectedKey)
+		cNota := inputValue("Informe o numero da NF-e:", cNota, 20)
+		cSerie := inputValue("Informe a serie da NF-e:", cSerie, 10)
+	EndIf
+Return !Empty(cNota) .And. !Empty(cSerie)
+
+Static Function prepareAuthorizedAttachment(;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cSelectedKey As Character, ;
+	cChave As Character, ;
+	cProtocolo As Character, ;
+	cXmlPath As Character, ;
+	nOperacao As Numeric, ;
+	cErro As Character) As Logical
+
+	Local cXml := "" As Character
+	Local cXmlNota := "" As Character
+	Local cXmlSerie := "" As Character
+	Local cTipo := "" As Character
+
+	If !getErpAuthorization(@cNota, @cSerie, cSelectedKey, @cChave, @cProtocolo, @cErro)
+		Return .F.
+	EndIf
+
+	cXml := getAuthorizedXmlFromTss(cNota, cSerie, cChave, cProtocolo, @cErro)
+	If Empty(cXml)
+		Return .F.
+	EndIf
+
+	If !validateAuthorizedXml(cXml, cChave, cProtocolo, @cXmlNota, @cXmlSerie, @cErro)
+		Return .F.
+	EndIf
+
+	If Empty(cXmlNota) .Or. Empty(cXmlSerie) .Or. Val(cXmlNota) != Val(cNota) .Or. Val(cXmlSerie) != Val(cSerie)
+		cErro := "O numero ou a serie do XML difere da nota selecionada."
+		Return .F.
+	EndIf
+
+	cTipo := xmlTagValue(extractXmlElement(cXml, "ide"), "tpNF", 1)
+	If cTipo != "0" .And. cTipo != "1"
+		cErro := "Nao encontrei o tipo de operacao da NF-e no XML."
+		Return .F.
+	EndIf
+
+	nOperacao := IIf(cTipo == "0", 1, 2)
+	cXmlPath := saveTemporaryXml(cXml, cChave, @cErro)
+Return !Empty(cXmlPath)
+
+Static Function requestRecipient(;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cEmail As Character) As Logical
+
+	Local xEmail
+
+	xEmail := FWInputBox(;
+		"Para qual e-mail devemos enviar a NF-e " + cNota + ;
+		IIf(Empty(cSerie), "", ", serie " + cSerie) + ":", ;
+		Space(200))
+
+	If ValType(xEmail) != "C"
+		Return .F.
+	EndIf
+
+	cEmail := AllTrim(xEmail)
+
+	If !validEmailList(cEmail)
+		FWAlertWarning("Informe ao menos um e-mail valido. Para varios destinatarios, utilize ponto e virgula.", "E-mail invalido")
+		Return .F.
+	EndIf
+Return .T.
+
+Static Function confirmResend(;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cChave As Character, ;
+	cProtocolo As Character, ;
+	cEmail As Character) As Logical
+
+Return MsgYesNo(;
+		"Enviar o XML e o DANFE desta NF-e?" + CRLF + CRLF + ;
+		"NF-e: " + cNota + IIf(Empty(cSerie), "", "  Serie: " + cSerie) + CRLF + ;
+		"Chave: " + cChave + CRLF + ;
+		"Protocolo: " + cProtocolo + CRLF + ;
+		"Destinatario(s): " + cEmail, ;
+		"Confirmar reenvio")
+
+Static Function sendInvoice(;
+	cEmail As Character, ;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cChave As Character, ;
+	cProtocolo As Character, ;
+	cXmlPath As Character, ;
+	cPdfPath As Character) As Logical
+
+	Local oMessage := TMailMessage():New() As Object
+	Local lEnviado := .F. As Logical
+
+	oMessage:Clear()
+	oMessage:cFrom := "cpd@centrasa.com.br"
+	oMessage:cTo := cEmail
+	oMessage:cSubject := "NF-e " + cNota + " - XML e DANFE"
+	oMessage:cBody := createBody(cNota, cSerie, cChave, cProtocolo)
+
+	Do Case
+	Case oMessage:AttachFile(cXmlPath) < 0
+		ConOut(RESEND_LOG_PREFIX + "Falha ao anexar o XML da NF-e " + cNota)
+	Case oMessage:AttachFile(cPdfPath) < 0
+		ConOut(RESEND_LOG_PREFIX + "Falha ao anexar o DANFE da NF-e " + cNota)
+	Case oMessage:GetAttachCount() != 2
+		ConOut(RESEND_LOG_PREFIX + "Envio cancelado. A mensagem precisa ter XML e DANFE.")
+	Otherwise
+		ConOut(RESEND_LOG_PREFIX + "Anexos confirmados antes do SMTP: 2.")
+		lEnviado := sendInvoiceMessage(oMessage)
+	EndCase
+
+	FreeObj(oMessage)
+Return lEnviado
+
+Static Function sendInvoiceMessage(oMessage As Object) As Logical
+	Local oServer := TMailManager():New() As Object
+	Local cAccount := GetMv("MV_ZSMACNT",, "") As Character
+	Local cPassword := GetMv("MV_ZSMPSW ",, "") As Character
+	Local nResult := 0 As Numeric
+	Local lEnviado := .F. As Logical
+
+	oServer:SetUseSSL(.T.)
+	nResult := oServer:Init("", "smtp.task.com.br", cAccount, cPassword, 0, 465)
+	If nResult != 0
+		ConOut(RESEND_LOG_PREFIX + "Falha ao configurar SMTP: " + oServer:GetErrorString(nResult))
+		FreeObj(oServer)
+		Return .F.
+	EndIf
+
+	oServer:SetSMTPTimeout(60)
+	nResult := oServer:SMTPConnect()
+	If nResult != 0
+		ConOut(RESEND_LOG_PREFIX + "Falha ao conectar ao SMTP: " + oServer:GetErrorString(nResult))
+		FreeObj(oServer)
+		Return .F.
+	EndIf
+
+	nResult := oServer:SMTPAuth(cAccount, cPassword)
+	If nResult == 0
+		nResult := oMessage:Send(oServer)
+		lEnviado := nResult == 0
+		If !lEnviado
+			ConOut(RESEND_LOG_PREFIX + "Falha ao enviar e-mail: " + oServer:GetErrorString(nResult))
+		EndIf
+	Else
+		ConOut(RESEND_LOG_PREFIX + "Falha ao autenticar no SMTP: " + oServer:GetErrorString(nResult))
+	EndIf
+
+	oServer:SMTPDisconnect()
+	FreeObj(oServer)
+Return lEnviado
+
+Static Function showSendResult(;
+	lEnviado As Logical, ;
+	cEmail As Character, ;
+	cChave As Character)
+
+	If lEnviado
+		ConOut(RESEND_LOG_PREFIX + "NF-e reenviada com XML e DANFE. Chave: " + cChave)
+		FWAlertSuccess("XML e DANFE enviados para " + cEmail + ".", "Reenvio de NF-e")
+	Else
+		ConOut(RESEND_LOG_PREFIX + "Falha no reenvio. Chave: " + cChave)
+		FWAlertError("Nao foi possivel enviar a NF-e. Consulte o log do AppServer.", "Falha no envio")
+	EndIf
+Return
+
+Static Function deleteTemporaryFile(cFile As Character)
+	If !Empty(cFile) .And. File(cFile)
+		FErase(cFile)
+	EndIf
+Return
+
+Static Function getSelectedInvoice(;
+	cAlias As Character, ;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cChave As Character) As Logical
+
+	Local aDocFields := {"F3_NFISCAL", "FT_NFISCAL", "F2_DOC", "F1_DOC", "NFISCAL", "DOC"} As Array
+	Local aSerieFields := {"F3_SERIE", "FT_SERIE", "F2_SERIE", "F1_SERIE", "SERIE"} As Array
+	Local aKeyFields := {"F3_CHVNFE", "FT_CHVNFE", "F2_CHVNFE", "F1_CHVNFE", "CHVNFE"} As Array
+
+	If Empty(cAlias) .Or. Select(cAlias) == 0
+		Return .F.
+	EndIf
+
+	cNota := fieldText(cAlias, aDocFields)
+	cSerie := fieldText(cAlias, aSerieFields)
+	cChave := numericOnly(fieldText(cAlias, aKeyFields))
+Return !Empty(cNota) .And. !Empty(cSerie)
+
+Static Function fieldText(cAlias As Character, aFields As Array) As Character
+	Local cValue := "" As Character
+	Local nField := 0 As Numeric
+	Local nI := 0 As Numeric
+	Local xValue
+
+	For nI := 1 To Len(aFields)
+		nField := (cAlias)->(FieldPos(aFields[nI]))
+
+		If nField > 0
+			xValue := (cAlias)->(FieldGet(nField))
+			cValue := AllTrim(cValToChar(xValue))
+
+			If !Empty(cValue)
+				Exit
+			EndIf
+		EndIf
+	Next nI
+Return cValue
+
+Static Function inputValue(cPrompt As Character, cDefault As Character, nSize As Numeric) As Character
+	Local cValue := "" As Character
+	Local xValue
+
+	xValue := FWInputBox(cPrompt, PadR(cDefault, nSize))
+
+	If ValType(xValue) == "C"
+		cValue := AllTrim(xValue)
+	EndIf
+Return cValue
+
+Static Function getErpAuthorization(;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cExpectedKey As Character, ;
+	cChave As Character, ;
+	cProtocolo As Character, ;
+	cErro As Character) As Logical
+
+	Local aArea := FWGetArea() As Array
+	Local cAlias := GetNextAlias() As Character
+	Local cQuery := "" As Character
+	Local cNotaDb := AllTrim(cNota) As Character
+	Local cStatus := "" As Character
+	Local cOtherKey := "" As Character
+	Local lAmbiguous := .F. As Logical
+	Local lAuthorized := .F. As Logical
+	Local nDocSize := TamSX3("F3_NFISCAL")[1] As Numeric
+
+	If Val(cNotaDb) > 0
+		cNotaDb := StrZero(Val(cNotaDb), nDocSize)
+	EndIf
+
+	cQuery := " SELECT F3_CODRSEF, F3_PROTOC, F3_CHVNFE, F3_NFISCAL, F3_SERIE "
+	cQuery += " FROM " + RetSqlName("SF3") + " SF3 "
+	cQuery += " WHERE SF3.D_E_L_E_T_ = ' ' "
+	cQuery += " AND SF3.F3_FILIAL = '" + xFilial("SF3") + "' "
+	cQuery += " AND SF3.F3_NFISCAL = '" + StrTran(cNotaDb, "'", "''") + "' "
+	cQuery += " AND SF3.F3_SERIE = '" + StrTran(cSerie, "'", "''") + "' "
+
+	cQuery += " ORDER BY SF3.R_E_C_N_O_ DESC "
+	cQuery := ChangeQuery(cQuery)
+	dbUseArea(.T., "TOPCONN", TcGenQry(,,cQuery), cAlias, .F., .T.)
+
+	If !(cAlias)->(Eof())
+		cStatus := AllTrim((cAlias)->F3_CODRSEF)
+		cProtocolo := numericOnly(AllTrim((cAlias)->F3_PROTOC))
+		cChave := numericOnly(AllTrim((cAlias)->F3_CHVNFE))
+		cNota := AllTrim((cAlias)->F3_NFISCAL)
+		cSerie := AllTrim((cAlias)->F3_SERIE)
+
+		// O DANFE procura por numero e serie. Bloqueia se houver duas chaves.
+		(cAlias)->(DbSkip())
+		While !(cAlias)->(Eof())
+			cOtherKey := numericOnly((cAlias)->F3_CHVNFE)
+			If !Empty(cOtherKey) .And. cOtherKey != cChave
+				lAmbiguous := .T.
+				Exit
+			EndIf
+			(cAlias)->(DbSkip())
+		EndDo
+	EndIf
+
+	(cAlias)->(DbCloseArea())
+	FWRestArea(aArea)
+
+	Do Case
+	Case Empty(cStatus)
+		cErro := "Nota nao encontrada na SF3 para a filial atual." + CRLF + ;
+			"Confira numero/serie e execute o Monitor/Consulta NF na SPEDNFE."
+	Case lAmbiguous
+		cErro := "Ha mais de uma chave de acesso para este numero e serie na filial."
+	Case !Empty(cExpectedKey) .And. cExpectedKey != cChave
+		cErro := "A chave da nota selecionada difere da chave registrada na SF3."
+	Case !isApprovedStatus(cStatus)
+		cErro := "Envio bloqueado: o retorno atual da SEFAZ e " + cStatus + ;
+			". Codigos permitidos: " + STATUS_AUTHORIZED + " (Autorizado o uso) e " + ;
+			STATUS_AUTHORIZED_LATE + " " + ;
+			"(Autorizado o uso fora de prazo)."
+	Case Len(cChave) != 44
+		cErro := "Envio bloqueado: a SF3 nao possui uma chave de acesso valida."
+	Case Empty(cProtocolo)
+		cErro := "Envio bloqueado: a SF3 nao possui protocolo de autorizacao."
+	Otherwise
+		lAuthorized := .T.
+	EndCase
+Return lAuthorized
+
+Static Function getAuthorizedXmlFromTss(;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cChave As Character, ;
+	cErpProtocol As Character, ;
+	cErro As Character) As Character
+
+	Local oWs As Object
+	Local cUrl := "" As Character
+	Local cIdEnt := "" As Character
+	Local cTssId := AllTrim(cSerie) + AllTrim(cNota) As Character
+	Local cNFeXml := "" As Character
+	Local cProtXml := "" As Character
+	Local cTssProtocol := "" As Character
+	Local cXml := "" As Character
+	Local aItems := {} As Array
+
+	If !getTssSettings(@cUrl, @cIdEnt, @cErro)
+		Return ""
+	EndIf
+
+	oWs := createTssRequest(cUrl, cIdEnt, cTssId)
+	If !executeTssRequest(oWs, @aItems, @cErro)
+		FreeObj(oWs)
+		Return ""
+	EndIf
+
+	If !extractTssDocument(;
+		aItems, ;
+		cTssId, ;
+		@cNFeXml, ;
+		@cProtXml, ;
+		@cTssProtocol, ;
+		@cErro)
+
+		FreeObj(oWs)
+		Return ""
+	EndIf
+	FreeObj(oWs)
+
+	If Empty(cTssProtocol)
+		cTssProtocol := numericOnly(xmlTagValue(cProtXml, "nProt", 1))
+	EndIf
+
+	If Empty(cTssProtocol) .Or. cTssProtocol != numericOnly(cErpProtocol)
+		cErro := "Envio bloqueado: o protocolo retornado pelo TSS difere do protocolo da SF3."
+		Return ""
+	EndIf
+
+	cXml := buildNfeProc(cNFeXml, cProtXml, @cErro)
+
+	If !Empty(cXml) .And. At(cChave, cXml) == 0
+		cErro := "Envio bloqueado: o XML retornado pelo TSS nao pertence a chave selecionada."
+		cXml := ""
+	EndIf
+Return cXml
+
+Static Function getTssSettings(;
+	cUrl As Character, ;
+	cIdEnt As Character, ;
+	cErro As Character) As Logical
+
+	cUrl := AllTrim(GetNewPar("MV_SPEDURL", ""))
+	If Empty(cUrl)
+		cErro := "O parametro MV_SPEDURL nao esta configurado."
+		Return .F.
+	EndIf
+
+	If Right(cUrl, 1) == "/"
+		cUrl := SubStr(cUrl, 1, Len(cUrl) - 1)
+	EndIf
+
+	If !FindFunction("RETIDENTI")
+		cErro := "A funcao RetIdEnti nao esta disponivel neste RPO. " + ;
+			"Atualize o pacote fiscal/TSS antes de continuar."
+		Return .F.
+	EndIf
+
+	cIdEnt := AllTrim(RetIdEnti())
+	If Empty(cIdEnt)
+		cErro := "Nao foi possivel obter a entidade do TSS para a empresa/filial atual." + CRLF + ;
+			"Revise o Wizard de configuracao da NF-e e o vinculo da filial com a entidade no TSS."
+		Return .F.
+	EndIf
+Return .T.
+
+Static Function createTssRequest(;
+	cUrl As Character, ;
+	cIdEnt As Character, ;
+	cTssId As Character) As Object
+
+	Local oWs := WSNFeSBRA():New() As Object
+
+	oWs:cUSERTOKEN := "TOTVS"
+	oWs:cID_ENT := cIdEnt
+	oWs:nDIASPARAEXCLUSAO := 0
+	oWs:_URL := cUrl + "/NFeSBRA.apw"
+	oWs:oWSNFEID := NFESBRA_NFES2():New()
+	oWs:oWSNFEID:oWSNotas := NFESBRA_ARRAYOFNFESID2():New()
+	AAdd(oWs:oWSNFEID:oWSNotas:oWSNFESID2, NFESBRA_NFESID2():New())
+	ATail(oWs:oWSNFEID:oWSNotas:oWSNFESID2):cID := cTssId
+Return oWs
+
+Static Function executeTssRequest(;
+	oWs As Object, ;
+	aItems As Array, ;
+	cErro As Character) As Logical
+
+	Local cWsError := "" As Character
+
+	If !oWs:RETORNANOTASNX()
+		cWsError := IIf(Empty(GetWscError(3)), GetWscError(1), GetWscError(3))
+		cErro := "Falha ao consultar o XML no TSS."
+
+		If !Empty(cWsError)
+			cErro += CRLF + cWsError
+		EndIf
+		Return .F.
+	EndIf
+
+	If ValType(oWs:oWSRETORNANOTASNXRESULT) == "O"
+		If ValType(oWs:oWSRETORNANOTASNXRESULT:oWSNOTAS) == "O"
+			aItems := oWs:oWSRETORNANOTASNXRESULT:oWSNOTAS:oWSNFES5
+		EndIf
+	EndIf
+Return .T.
+
+Static Function extractTssDocument(;
+	aItems As Array, ;
+	cTssId As Character, ;
+	cNFeXml As Character, ;
+	cProtXml As Character, ;
+	cTssProtocol As Character, ;
+	cErro As Character) As Logical
+
+	Local oItem As Object
+	Local oCancel As Object
+	Local nI := 0 As Numeric
+
+	For nI := 1 To Len(aItems)
+		oItem := aItems[nI]
+		If AllTrim(oItem:cID) != cTssId
+			Loop
+		EndIf
+
+		oCancel := oItem:oWSNFECANCELADA
+		If ValType(oCancel) == "O"
+			If !Empty(oCancel:cXML)
+				cErro := "Envio bloqueado: o TSS retornou evento de cancelamento para esta NF-e."
+				Return .F.
+			EndIf
+		EndIf
+
+		If ValType(oItem:oWSNFE) == "O"
+			cNFeXml := oItem:oWSNFE:cXML
+			cProtXml := oItem:oWSNFE:cXMLPROT
+			cTssProtocol := numericOnly(oItem:oWSNFE:cPROTOCOLO)
+		EndIf
+		Exit
+	Next nI
+
+	If Empty(cNFeXml) .Or. Empty(cProtXml)
+		cErro := "O TSS nao retornou o XML autorizado e seu protocolo para o ID " + cTssId + "."
+		Return .F.
+	EndIf
+Return .T.
+
+Static Function buildNfeProc(cNFeXml As Character, cProtXml As Character, cErro As Character) As Character
+	Local cNFe := "" As Character
+	Local cProt := "" As Character
+	Local cVersion := "4.00" As Character
+	Local cXml := "" As Character
+
+	If At("<NFEPROC", Upper(cNFeXml)) > 0
+		Return removeXmlDeclaration(cNFeXml)
+	EndIf
+
+	cNFe := extractXmlElement(removeXmlDeclaration(cNFeXml), "NFe")
+	cProt := extractXmlElement(removeXmlDeclaration(cProtXml), "protNFe")
+
+	If Empty(cNFe) .Or. Empty(cProt)
+		cErro := "Nao foi possivel montar o nfeProc com o conteudo retornado pelo TSS."
+		Return ""
+	EndIf
+
+	cVersion := xmlAttribute(cNFe, "versao", cVersion)
+	cXml := "<?xml version=" + Chr(34) + "1.0" + Chr(34) + " encoding=" + Chr(34) + "UTF-8" + Chr(34) + "?>"
+	cXml += "<nfeProc xmlns=" + Chr(34) + "http://www.portalfiscal.inf.br/nfe" + Chr(34)
+	cXml += " versao=" + Chr(34) + cVersion + Chr(34) + ">"
+	cXml += cNFe + cProt + "</nfeProc>"
+Return cXml
+
+Static Function extractXmlElement(cXml As Character, cTag As Character) As Character
+	Local cUpper := Upper(cXml) As Character
+	Local cOpen := "<" + Upper(cTag) As Character
+	Local cClose := "</" + Upper(cTag) + ">" As Character
+	Local nOpen := At(cOpen, cUpper) As Numeric
+	Local nClose := 0 As Numeric
+
+	If nOpen > 0
+		nClose := At(cClose, SubStr(cUpper, nOpen))
+
+		If nClose > 0
+			nClose += nOpen - 1
+			Return SubStr(cXml, nOpen, nClose - nOpen + Len(cClose))
+		EndIf
+	EndIf
+Return ""
+
+Static Function removeXmlDeclaration(cXml As Character) As Character
+	Local nEnd := 0 As Numeric
+
+	cXml := AllTrim(cXml)
+
+	If Left(Upper(cXml), 5) == "<?XML"
+		nEnd := At("?>", cXml)
+
+		If nEnd > 0
+			cXml := AllTrim(SubStr(cXml, nEnd + 2))
+		EndIf
+	EndIf
+Return cXml
+
+Static Function xmlAttribute(cXml As Character, cAttribute As Character, cDefault As Character) As Character
+	Local cUpper := Upper(cXml) As Character
+	Local cSearch := Upper(cAttribute) + "=" As Character
+	Local nStart := At(cSearch, cUpper) As Numeric
+	Local cQuote := "" As Character
+	Local nEnd := 0 As Numeric
+
+	If nStart > 0
+		nStart += Len(cSearch)
+		cQuote := SubStr(cXml, nStart, 1)
+
+		If cQuote == Chr(34) .Or. cQuote == "'"
+			nEnd := At(cQuote, SubStr(cXml, nStart + 1))
+
+			If nEnd > 0
+				Return SubStr(cXml, nStart + 1, nEnd - 1)
+			EndIf
+		EndIf
+	EndIf
+Return cDefault
+
+Static Function saveTemporaryXml(cXml As Character, cChave As Character, cErro As Character) As Character
+	Local cPath := GetSrvProfString("StartPath", "\system\") As Character
+	Local cSeparator := IIf("/" $ cPath, "/", Chr(92)) As Character
+	Local cFile := "" As Character
+
+	If Empty(cPath)
+		cPath := Chr(92) + "system" + Chr(92)
+	EndIf
+
+	If Left(cPath, 1) != "/" .And. Left(cPath, 1) != Chr(92)
+		cPath := cSeparator + cPath
+	EndIf
+
+	If Right(cPath, 1) != "/" .And. Right(cPath, 1) != Chr(92)
+		cPath += cSeparator
+	EndIf
+
+	// O mailer le os anexos no StartPath do AppServer.
+	cFile := cPath + "nfe_" + cChave + "_" + UUIDRandom() + ".xml"
+	If !MemoWrite(cFile, cXml) .Or. !File(cFile)
+		deleteTemporaryFile(cFile)
+		cErro := "Nao foi possivel criar o XML temporario no StartPath do ambiente: " + cFile
+		Return ""
+	EndIf
+Return cFile
+
+Static Function generateDanfe(cNota As Character, cSerie As Character, nOperacao As Numeric, ;
+	cXmlPath As Character, cPdfPath As Character, cErro As Character) As Logical
+
+	Local nSeparator := Max(RAt("/", cXmlPath), RAt(Chr(92), cXmlPath)) As Numeric
+	Local cPath := Left(cXmlPath, nSeparator) As Character
+	Local cBase := "danfe_" + SubStr(cXmlPath, nSeparator + 5, RAt(".", cXmlPath) - nSeparator - 5) As Character
+	Local cIdEnt := AllTrim(RetIdEnti()) As Character
+	Local lRendered := .F. As Logical
+	Local oPrinter
+	Local oError
+	Local bError
+	Local nHandle := -1 As Numeric
+	Local cHeader := "" As Character
+
+	// O rdmake do DANFE usa os parametros NFSIGW.
+	Private MV_PAR01 := cNota
+	Private MV_PAR02 := cNota
+	Private MV_PAR03 := PadR(cSerie, TamSX3("F3_SERIE")[1])
+	Private MV_PAR04 := nOperacao
+	Private MV_PAR05 := 2
+	Private MV_PAR06 := 2
+	Private nConsNeg := 0.4
+	Private nConsTex := 0.5
+	Private oRetNF
+
+	If Empty(cIdEnt) .Or. !ExistBlock("DANFEProc")
+		cErro := "Confira a entidade do TSS e se o rdmake DANFEII esta compilado."
+		Return .F.
+	EndIf
+
+	cPdfPath := cPath + cBase + ".pdf"
+	bError := ErrorBlock({|oErr| Break(oErr)})
+	Begin Sequence
+		oPrinter := FWMSPrinter():New(cBase, IMP_PDF, .F., cPath, .T., , , , .T.)
+		oPrinter:SetResolution(78)
+		oPrinter:SetPortrait()
+		oPrinter:SetPaperSize(DMPAPER_A4)
+		oPrinter:SetMargin(60, 60, 60, 60)
+		oPrinter:cPathPDF := cPath
+		oPrinter:SetViewPDF(.F.)
+
+		U_DANFEProc(@oPrinter, .F., cIdEnt, cNota, cNota, @lRendered)
+		If lRendered
+			oPrinter:Print()
+		EndIf
+	Recover Using oError
+		ConOut(RESEND_LOG_PREFIX + "Erro ao gerar DANFE: " + oError:Description)
+		lRendered := .F.
+	End Sequence
+	ErrorBlock(bError)
+
+	If ValType(oPrinter) == "O"
+		FreeObj(oPrinter)
+	EndIf
+	deleteTemporaryFile(cPath + cBase + ".rel")
+
+	If lRendered
+		nHandle := FOpen(cPdfPath, 0)
+		If nHandle >= 0
+			cHeader := FReadStr(nHandle, 5)
+			FClose(nHandle)
+		EndIf
+	EndIf
+
+	If cHeader != "%PDF-"
+		cErro := "O DANFE da NF-e " + cNota + " nao foi gerado em PDF. Consulte o log do AppServer."
+		Return .F.
+	EndIf
+Return .T.
+
+Static Function validateAuthorizedXml(;
+	cXml As Character, ;
+	cChave As Character, ;
+	cProtocolo As Character, ;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cErro As Character) As Logical
+
+	Local cXmlUpper := Upper(cXml) As Character
+	Local cStatus := "" As Character
+	Local cXmlKey := "" As Character
+	Local cXmlProtocol := "" As Character
+	Local nProtStart := 0 As Numeric
+
+	If Empty(cXml)
+		cErro := "O arquivo XML esta vazio."
+		Return .F.
+	EndIf
+
+	If At("<NFEPROC", cXmlUpper) == 0 .Or. At("<PROTNFE", cXmlUpper) == 0
+		cErro := "O arquivo nao e um XML autorizado completo (nfeProc/protNFe)." + CRLF + ;
+			"Exporte novamente o XML pela SPEDNFE/TSS."
+		Return .F.
+	EndIf
+
+	nProtStart := At("<PROTNFE", cXmlUpper)
+	cStatus := xmlTagValue(cXml, "cStat", nProtStart)
+	cXmlKey := numericOnly(xmlTagValue(cXml, "chNFe", nProtStart))
+	cXmlProtocol := numericOnly(xmlTagValue(cXml, "nProt", nProtStart))
+	cNota := xmlTagValue(cXml, "nNF", 1)
+	cSerie := xmlTagValue(cXml, "serie", 1)
+
+	If !isApprovedStatus(cStatus)
+		cErro := "Envio bloqueado: a NF-e nao possui um codigo de autorizacao de uso." + CRLF + ;
+			"Status encontrado no protocolo: " + IIf(Empty(cStatus), "nao informado", cStatus) + "."
+		Return .F.
+	EndIf
+
+	If cXmlKey != cChave
+		cErro := "A chave do XML difere da chave da nota selecionada."
+		Return .F.
+	EndIf
+
+	If cXmlProtocol != cProtocolo
+		cErro := "O protocolo do XML difere do protocolo da nota selecionada."
+		Return .F.
+	EndIf
+
+	If At("ID=" + Chr(34) + "NFE" + cChave + Chr(34), cXmlUpper) == 0 .And. ;
+		At("ID='NFE" + cChave + "'", cXmlUpper) == 0
+		cErro := "Envio bloqueado: a chave do protocolo nao corresponde a chave da NF-e no XML."
+		Return .F.
+	EndIf
+Return .T.
+
+Static Function xmlTagValue(cXml As Character, cTag As Character, nStart As Numeric) As Character
+	Local cPart := SubStr(cXml, Max(1, nStart)) As Character
+	Local cPartUpper := Upper(cPart) As Character
+	Local cOpen := "<" + Upper(cTag) + ">" As Character
+	Local cClose := "</" + Upper(cTag) + ">" As Character
+	Local nOpen := At(cOpen, cPartUpper) As Numeric
+	Local nClose := 0 As Numeric
+	Local cValue := "" As Character
+
+	If nOpen > 0
+		nOpen += Len(cOpen)
+		nClose := At(cClose, SubStr(cPartUpper, nOpen))
+
+		If nClose > 0
+			cValue := AllTrim(SubStr(cPart, nOpen, nClose - 1))
+		EndIf
+	EndIf
+Return cValue
+
+Static Function numericOnly(cText As Character) As Character
+	Local cResult := "" As Character
+	Local cChar := "" As Character
+	Local nAscii := 0 As Numeric
+	Local nI := 0 As Numeric
+
+	For nI := 1 To Len(cText)
+		cChar := SubStr(cText, nI, 1)
+		nAscii := Asc(cChar)
+
+		If nAscii >= 48 .And. nAscii <= 57
+			cResult += cChar
+		EndIf
+	Next nI
+Return cResult
+
+Static Function isApprovedStatus(cStatus As Character) As Logical
+	Local cNormalizedStatus := numericOnly(cStatus) As Character
+Return cNormalizedStatus == STATUS_AUTHORIZED .Or. ;
+	cNormalizedStatus == STATUS_AUTHORIZED_LATE
+
+Static Function validEmailList(cEmailList As Character) As Logical
+	Local aEmails := StrTokArr(cEmailList, ";") As Array
+	Local cEmail := "" As Character
+	Local nI := 0 As Numeric
+	Local nAt := 0 As Numeric
+
+	If Empty(aEmails)
+		Return .F.
+	EndIf
+
+	For nI := 1 To Len(aEmails)
+		cEmail := AllTrim(aEmails[nI])
+		nAt := At("@", cEmail)
+
+		If Empty(cEmail) .Or. nAt <= 1 .Or. ;
+			At(".", SubStr(cEmail, nAt + 2)) == 0 .Or. ;
+			At(" ", cEmail) > 0
+			Return .F.
+		EndIf
+	Next nI
+Return .T.
+
+Static Function createBody(;
+	cNota As Character, ;
+	cSerie As Character, ;
+	cChave As Character, ;
+	cProtocolo As Character) As Character
+
+	Local cBody := "" As Character
+
+	cBody := "<html><body style='font-family:Arial,sans-serif;font-size:14px;color:#333333;'>"
+	cBody += "<p>Ol&aacute;,</p>"
+	cBody += "<p>Seguem o XML autorizado e o DANFE da NF-e <b>" + htmlEscape(cNota) + "</b>"
+
+	If !Empty(cSerie)
+		cBody += ", serie <b>" + htmlEscape(cSerie) + "</b>"
+	EndIf
+
+	cBody += ".</p>"
+	cBody += "<p><b>Chave de acesso:</b> " + htmlEscape(cChave) + "<br>"
+	cBody += "<b>Protocolo de autorizacao:</b> " + htmlEscape(cProtocolo) + "</p>"
+	cBody += "<p>Atenciosamente,<br><b>CENTRASA</b><br>Centro de Servicos do Aco</p>"
+	cBody += "</body></html>"
+Return cBody
+
+Static Function htmlEscape(cText As Character) As Character
+	cText := StrTran(cText, "&", "&amp;")
+	cText := StrTran(cText, "<", "&lt;")
+	cText := StrTran(cText, ">", "&gt;")
+	cText := StrTran(cText, Chr(34), "&quot;")
+	cText := StrTran(cText, Chr(39), "&#39;")
+Return cText

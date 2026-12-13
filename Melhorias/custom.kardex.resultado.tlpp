@@ -1,0 +1,1267 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "protheus.ch"
+#include "topconn.ch"
+#include "rptdef.ch"
+
+#define KD_RECNO       01
+#define KD_ID          02
+#define KD_INSPECAO    03
+#define KD_ARMAZEM     04
+#define KD_PRODUTO     05
+#define KD_DESCRICAO   06
+#define KD_LOTE        07
+#define KD_VALIDADE    08
+#define KD_DOCUMENTO   09
+#define KD_SERIE       10
+#define KD_CLIENTE     11
+#define KD_LOJA        12
+#define KD_QTDORIGINAL 13
+#define KD_SALDO       14
+#define KD_EMPENHO     15
+#define KD_DISPONIVEL  16
+
+#define KD_NF_PRODUTO  1
+#define KD_NF_LOTE     2
+#define KD_NF_TIPO     3
+#define KD_NF_DOCUMENTO 4
+#define KD_NF_SERIE    5
+#define KD_NF_RECNOSF1 6
+
+#define KD_ACAO_CHAVE  1
+#define KD_ACAO_ALIAS  2
+#define KD_ACAO_RECNO  3
+
+#define KD_CLI_ID      1
+#define KD_CLI_NOME    2
+#define KD_CLI_CGC     3
+
+#define KD_PV_ID       1
+#define KD_PV_NUMERO   2
+#define KD_PV_ITEM     3
+#define KD_PV_PRODUTO  4
+#define KD_PV_DESCRICAO 5
+#define KD_PV_LOTE     6
+#define KD_PV_QUANTIDADE 7
+#define KD_PV_PESOLIQ  8
+#define KD_PV_PESOBRU  9
+#define KD_PV_PEDCLIENTE 10
+#define KD_PV_ITEMCLIENTE 11
+#define KD_PV_FATURADO  12
+#define KD_PV_RECNOSC5  13
+
+#define KD_OP_ID       1
+#define KD_OP_RECNO    2
+#define KD_OP_NUMERO   3
+#define KD_OP_ITEM     4
+#define KD_OP_SEQUEN   5
+#define KD_OP_PRODUTO  6
+#define KD_OP_DESCRICAO 7
+#define KD_OP_QUANTIDADE 8
+#define KD_OP_UM       9
+
+#define KD_AP_ID       1
+#define KD_AP_NUMERO   2
+#define KD_AP_ITEM     3
+#define KD_AP_SEQUEN   4
+#define KD_AP_ORDEM    5
+#define KD_AP_LOTE     6
+#define KD_AP_DATA     7
+#define KD_AP_HORA     8
+#define KD_AP_QTDPECA  9
+#define KD_AP_PESOBRU  10
+#define KD_AP_PESOLIQ  11
+#define KD_AP_LOTEEMP  12
+#define KD_AP_ORIGEM   13
+
+#define CLR_KD_FUNDO   16250871
+
+namespace custom.kardex.resultado
+
+/*/{Protheus.doc} saldoLote
+
+Tela de resultados do Kardex de lotes.
+
+@type Function
+@author Centrasa
+@since 12/12/2026
+@version P12
+/*/
+User Function saldoLote(cId, cInspecao, cOp, cNf, cCliente, cLoja)
+	Local aArea       := FWGetArea() as array
+	Local lEncontrou  := .F.         as logical
+
+	Private cFiltroId       := IIf(cId       == Nil,"",cId)       as character
+	Private cFiltroInspecao := IIf(cInspecao == Nil,"",cInspecao) as character
+	Private cFiltroOp       := IIf(cOp       == Nil,"",cOp)       as character
+	Private cFiltroNf       := IIf(cNf       == Nil,"",cNf)       as character
+	Private cFiltroCliente  := IIf(cCliente  == Nil,"",cCliente)  as character
+	Private cFiltroLoja     := IIf(cLoja     == Nil,"",cLoja)     as character
+
+	Private oArvore         := Nil as object
+	Private aRegistros      := {}  as array
+	Private aDadosTela      := {}  as array
+	Private aNotasProduto   := {}  as array
+	Private aClientesId     := {}  as array
+	Private aPedidosVenda   := {}  as array
+	Private aOrdensProducao := {}  as array
+	Private aApontamentos   := {}  as array
+	Private lOperacaoTriangular := .F. as logical
+	Private oRelatorio      := Nil as object
+	Private cAliasRelatorio := ""  as character
+
+	FWMsgRun(, {|oSay| lEncontrou := carregaDados()}, ;
+		"Consultando saldos", "Aguarde enquanto os lotes sao localizados...")
+
+	If lEncontrou
+		exibeResultado()
+	Else
+		FWAlertInfo("Nenhum saldo por lote foi encontrado para os filtros informados.", "Kardex")
+	EndIf
+
+	FWRestArea(aArea)
+Return
+
+/*/
+Carrega a consulta em memoria para montar a arvore e os resumos.
+/*/
+Static Function carregaDados()
+	Local cAlias := GetNextAlias() as character
+
+	aDadosTela := {}
+	aNotasProduto := {}
+	aClientesId := {}
+	aPedidosVenda := {}
+	aOrdensProducao := {}
+	aApontamentos := {}
+	lOperacaoTriangular := .F.
+	MPSysOpenQuery(montaQuerySaldo(), cAlias)
+	DbSelectArea(cAlias)
+	(cAlias)->(DbGoTop())
+
+	While (cAlias)->(!EoF())
+		aAdd(aDadosTela, {;
+			(cAlias)->RECNO_SB8,;
+			AllTrim((cAlias)->B8_LOTECTL),;
+			AllTrim((cAlias)->B8_LOTEFOR),;
+			AllTrim((cAlias)->B8_LOCAL),;
+			AllTrim((cAlias)->B8_PRODUTO),;
+			AllTrim((cAlias)->B1_DESC),;
+			AllTrim((cAlias)->B8_LOTECTL),;
+			(cAlias)->B8_DTVALID,;
+			AllTrim((cAlias)->B8_DOC),;
+			AllTrim((cAlias)->B8_SERIE),;
+			AllTrim((cAlias)->B8_CLIFOR),;
+			AllTrim((cAlias)->B8_LOJA),;
+			(cAlias)->QTD_ORIGINAL,;
+			(cAlias)->SALDO,;
+			(cAlias)->EMPENHO,;
+			(cAlias)->DISPONIVEL})
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+
+	If Len(aDadosTela) > 0
+		carregaClientesId()
+		carregaPedidosVenda()
+		carregaOrdensProducao()
+		carregaApontamentosProducao()
+		carregaNotasProduto()
+		lOperacaoTriangular := aScan(aNotasProduto, ;
+			{|aNota| aNota[KD_NF_TIPO] == "N"}) > 0
+	EndIf
+Return Len(aDadosTela) > 0
+
+/*/
+Cria a segunda tela com resumo, arvore e acoes.
+/*/
+Static Function exibeResultado()
+	Local oDialogo       := Nil as object
+	Local oPainel        := Nil as object
+	Local oCabecalho     := Nil as object
+	Local oPainelArvore  := Nil as object
+	Local oFonte         := Nil as object
+	Local oFonteTitulo   := Nil as object
+	Local oFonteResumo   := Nil as object
+	Local aResumo        := calculaResumo() as array
+	Local cResumo        := "" as character
+
+	oDialogo := FWDialogModal():New()
+	oDialogo:SetEscClose(.T.)
+	oDialogo:SetTitle("Kardex de lotes - Resultados")
+	oDialogo:SetSize(510, 900)
+	oDialogo:CreateDialog()
+	oDialogo:AddCloseButton(Nil, "Fechar")
+	oDialogo:AddButton("Imprimir", {|| imprimeSaldos()}, "Imprimir",,.T.,.F.,.T.,)
+	oDialogo:AddButton("Visualizar", {|| visualizaRegistro()}, "Visualizar",,.T.,.F.,.T.,)
+
+	oPainel := TPanel():New(,,,oDialogo:GetPanelMain())
+	oPainel:Align := CONTROL_ALIGN_ALLCLIENT
+	oCabecalho := TPanel():New(000,000,"",oPainel,,.F.,.F.,,CLR_KD_FUNDO,870,078,.F.,.F.)
+	oCabecalho:Align := CONTROL_ALIGN_TOP
+	oPainelArvore := TPanel():New(000,000,"",oPainel,,.F.,.F.,,,870,410,.F.,.F.)
+	oPainelArvore:Align := CONTROL_ALIGN_ALLCLIENT
+
+	oFonte       := TFont():New("Segoe UI",0,-13,,.F.,0,,400,.F.,.F.,,,,,,)
+	oFonteTitulo := TFont():New("Segoe UI Semibold",0,-18,,.T.,0,,700,.F.,.F.,,,,,,)
+	oFonteResumo := TFont():New("Segoe UI Semibold",0,-14,,.T.,0,,600,.F.,.F.,,,,,,)
+
+	cResumo := AllTrim(Str(aResumo[1])) + " ID(s)  |  " + ;
+		AllTrim(Str(aResumo[2])) + " armazem(ns)  |  " + ;
+		AllTrim(Str(aResumo[3])) + " registro(s)"
+
+	TSay():New(007,018,{|| "Saldo por lote"},oCabecalho,,oFonteTitulo,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_KD_FUNDO,240,012)
+	TSay():New(025,018,{|| cResumo},oCabecalho,,oFonte,.F.,.F.,.F.,.T.,CLR_GRAY,CLR_KD_FUNDO,400,010)
+	TSay():New(010,500,{|| "Saldo: " + formataQuantidade(aResumo[4])},oCabecalho,,oFonteResumo,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_KD_FUNDO,170,010)
+	TSay():New(029,500,{|| "Disponivel: " + formataQuantidade(aResumo[5])},oCabecalho,,oFonteResumo,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_KD_FUNDO,220,010)
+	TSay():New(046,018,{|| IIf(lOperacaoTriangular,"Operacao Triangular","Operacao Direta")},;
+		oCabecalho,,oFonte,.F.,.F.,.F.,.T.,CLR_BLACK,CLR_KD_FUNDO,400,010)
+	TSay():New(061,018,{|| descricaoFiltros()},oCabecalho,,oFonte,.F.,.F.,.F.,.T.,CLR_GRAY,CLR_KD_FUNDO,820,009)
+
+	montaArvore(oPainelArvore)
+	oDialogo:Activate()
+Return
+
+/*/
+Monta a arvore ID -> Saldo por lote -> Armazem -> Produto.
+/*/
+Static Function montaArvore(oPainel)
+	Local cNivel      := "001" as character
+	Local cIdAtual    := ""    as character
+	Local cArmAtual   := ""    as character
+	Local cChaveId    := ""    as character
+	Local cChaveSaldo := ""    as character
+	Local cChaveArm   := ""    as character
+	Local cChaveReg   := ""    as character
+	Local cIcone      := ""    as character
+	Local lPrimeiroId := .T.    as logical
+	Local aTotais     := {}     as array
+	Local nLinha      := 0      as numeric
+
+	aRegistros := {}
+	oArvore := DbTree():New(0, 0, 850, 400, oPainel,,,.T.)
+	oArvore:Align := CONTROL_ALIGN_ALLCLIENT
+
+	For nLinha := 1 To Len(aDadosTela)
+		If cIdAtual != aDadosTela[nLinha, KD_ID]
+			If !lPrimeiroId
+				cNivel := Soma1(cNivel, 3)
+			EndIf
+
+			cIdAtual  := aDadosTela[nLinha, KD_ID]
+			cArmAtual := ""
+			cChaveId  := cNivel
+			aTotais := totalizaGrupo(cIdAtual, "")
+			oArvore:AddItem("ID: " + cIdAtual + "  |  Saldo: " + formataQuantidade(aTotais[1]) + ;
+				"  |  Disponivel: " + formataQuantidade(aTotais[2]) + Space(60), cChaveId, "ARMAZEM",,,,1)
+
+			If oArvore:TreeSeek(cChaveId)
+				cNivel := Soma1(cNivel, 3)
+				cChaveSaldo := cNivel
+				oArvore:AddItem("Saldo por lote", cChaveSaldo, "FOLDER6",,,,2)
+			EndIf
+
+			cNivel := adicionaIdentificacaoCliente(oArvore, cNivel, cChaveId, cIdAtual)
+
+			If lOperacaoTriangular
+				cNivel := adicionaNotasId(oArvore, cNivel, cChaveId, cIdAtual)
+			EndIf
+
+			cNivel := adicionaPedidosVenda(oArvore, cNivel, cChaveId, cIdAtual)
+			cNivel := adicionaOrdensProducao(oArvore, cNivel, cChaveId, cIdAtual)
+			cNivel := adicionaApontamentosProducao(oArvore, cNivel, cChaveId, cIdAtual)
+			lPrimeiroId := .F.
+		EndIf
+
+		If cArmAtual != aDadosTela[nLinha, KD_ARMAZEM]
+			cArmAtual := aDadosTela[nLinha, KD_ARMAZEM]
+			aTotais := totalizaGrupo(cIdAtual, cArmAtual)
+			If oArvore:TreeSeek(cChaveSaldo)
+				cNivel := Soma1(cNivel, 3)
+				cChaveArm := cNivel
+				oArvore:AddItem("Armazem: " + cArmAtual + "  |  Saldo: " + formataQuantidade(aTotais[1]) + ;
+					"  |  Disponivel: " + formataQuantidade(aTotais[2]), cChaveArm, "FOLDER6",,,,2)
+			EndIf
+		EndIf
+
+		cIcone := IIf(aDadosTela[nLinha, KD_SALDO] <= 0, "BR_VERMELHO", ;
+			IIf(aDadosTela[nLinha, KD_DISPONIVEL] > 0, "BR_VERDE", "BR_AMARELO"))
+
+		If oArvore:TreeSeek(cChaveArm)
+			cNivel := Soma1(cNivel, 3)
+			cChaveReg := cNivel
+			oArvore:AddItem(aDadosTela[nLinha, KD_PRODUTO] + " - " + aDadosTela[nLinha, KD_DESCRICAO] + ;
+				"  |  Disponivel: " + formataQuantidade(aDadosTela[nLinha, KD_DISPONIVEL]), ;
+				cChaveReg, cIcone,,,,2)
+			aAdd(aRegistros, {cChaveReg, "SB8", aDadosTela[nLinha, KD_RECNO]})
+		EndIf
+
+		If !lOperacaoTriangular
+			cNivel := adicionaNotasProduto(oArvore, cNivel, cChaveReg, ;
+				aDadosTela[nLinha, KD_PRODUTO], aDadosTela[nLinha, KD_LOTE])
+		EndIf
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Inspecao: " + aDadosTela[nLinha,KD_INSPECAO])
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Lote: " + aDadosTela[nLinha,KD_LOTE])
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Quantidade original: " + formataQuantidade(aDadosTela[nLinha,KD_QTDORIGINAL]))
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Saldo: " + formataQuantidade(aDadosTela[nLinha,KD_SALDO]))
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Empenho: " + formataQuantidade(aDadosTela[nLinha,KD_EMPENHO]))
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Disponivel: " + formataQuantidade(aDadosTela[nLinha,KD_DISPONIVEL]))
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Validade: " + formataData(aDadosTela[nLinha,KD_VALIDADE]))
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"NF: " + aDadosTela[nLinha,KD_DOCUMENTO] + ;
+			IIf(Empty(aDadosTela[nLinha,KD_SERIE]),"","/" + aDadosTela[nLinha,KD_SERIE]))
+		cNivel := adicionaDetalhe(oArvore,cNivel,cChaveReg,"Cli-For/Loja: " + ;
+			aDadosTela[nLinha,KD_CLIENTE] + "/" + aDadosTela[nLinha,KD_LOJA])
+	Next
+
+	oArvore:TreeSeek("001")
+	oArvore:EndTree()
+Return
+
+/*/
+Adiciona uma informacao abaixo do produto.
+/*/
+Static Function adicionaDetalhe(oTree, cNivel, cPai, cTexto)
+	If oTree:TreeSeek(cPai)
+		cNivel := Soma1(cNivel, 3)
+		oTree:AddItem(cTexto, cNivel, "",,,,2)
+	EndIf
+Return cNivel
+
+/*/
+Adiciona a identificacao do cliente no mesmo nivel de Saldo por lote.
+/*/
+Static Function adicionaIdentificacaoCliente(oTree, cNivel, cPai, cId)
+	Local cChaveCliente := "" as character
+	Local nPosicao      := aScan(aClientesId, ;
+		{|aCliente| aCliente[KD_CLI_ID] == cId}) as numeric
+
+	cNivel := Soma1(cNivel, 3)
+	cChaveCliente := cNivel
+	If oTree:TreeSeek(cPai)
+		oTree:AddItem("Identificacao do Cliente:", cChaveCliente, "FOLDER6",,,,2)
+	EndIf
+
+	If nPosicao > 0
+		cNivel := adicionaDetalhe(oTree, cNivel, cChaveCliente, ;
+			"Nome do Cliente: " + aClientesId[nPosicao,KD_CLI_NOME])
+		cNivel := adicionaDetalhe(oTree, cNivel, cChaveCliente, ;
+			"CGC: " + aClientesId[nPosicao,KD_CLI_CGC])
+	Else
+		cNivel := adicionaDetalhe(oTree, cNivel, cChaveCliente, ;
+			"Cliente nao identificado")
+	EndIf
+Return cNivel
+
+/*/
+Adiciona a pasta NFs de Entrada no nivel de Saldo por lote e suas notas.
+/*/
+Static Function adicionaNotasId(oTree, cNivel, cPai, cId)
+	Local aTipos       := {"N", "B"} as array
+	Local aRecnos      := {}         as array
+	Local cChaveNotas  := ""         as character
+	Local cTitulo      := ""         as character
+	Local lTemNotas    := .F.        as logical
+	Local nNota        := 0          as numeric
+	Local nTipo        := 0          as numeric
+
+	For nNota := 1 To Len(aNotasProduto)
+		If aNotasProduto[nNota,KD_NF_LOTE] == cId .And. ;
+			aNotasProduto[nNota,KD_NF_TIPO] $ "N|B"
+			lTemNotas := .T.
+			Exit
+		EndIf
+	Next
+
+	If !lTemNotas
+		Return cNivel
+	EndIf
+
+	cNivel := Soma1(cNivel, 3)
+	cChaveNotas := cNivel
+	If oTree:TreeSeek(cPai)
+		oTree:AddItem("NFs de Entrada", cChaveNotas, "FOLDER6",,,,2)
+	EndIf
+
+	For nTipo := 1 To Len(aTipos)
+		For nNota := 1 To Len(aNotasProduto)
+			If aNotasProduto[nNota,KD_NF_LOTE] == cId .And. ;
+				aNotasProduto[nNota,KD_NF_TIPO] == aTipos[nTipo] .And. ;
+				aScan(aRecnos, {|nRecno| nRecno == ;
+					aNotasProduto[nNota,KD_NF_RECNOSF1]}) == 0
+
+				cNivel := Soma1(cNivel, 3)
+				cTitulo := IIf(aTipos[nTipo] == "N", "NF Usina: ", "Quarta NF: ")
+				If oTree:TreeSeek(cChaveNotas)
+					oTree:AddItem(cTitulo + descricaoNota(;
+						aNotasProduto[nNota,KD_NF_DOCUMENTO], ;
+						aNotasProduto[nNota,KD_NF_SERIE]), ;
+						cNivel, "NOTE",,,,2)
+					aAdd(aRegistros, {cNivel, "SF1", ;
+						aNotasProduto[nNota,KD_NF_RECNOSF1]})
+					aAdd(aRecnos, aNotasProduto[nNota,KD_NF_RECNOSF1])
+				EndIf
+			EndIf
+		Next
+	Next
+Return cNivel
+
+/*/
+Adiciona os itens dos pedidos de venda vinculados ao ID.
+/*/
+Static Function adicionaPedidosVenda(oTree, cNivel, cPai, cId)
+	Local cChaveItem    := ""     as character
+	Local cChavePedido  := ""     as character
+	Local cChavePedidos := ""     as character
+	Local cDestaque     := ""     as character
+	Local cIcone        := "NOTE" as character
+	Local lSemLote      := .F.     as logical
+	Local cPedidoAtual  := ""     as character
+	Local nItem         := 0      as numeric
+
+	If aScan(aPedidosVenda, {|aPedido| aPedido[KD_PV_ID] == cId}) == 0
+		Return cNivel
+	EndIf
+
+	cNivel := Soma1(cNivel, 3)
+	cChavePedidos := cNivel
+	If oTree:TreeSeek(cPai)
+		oTree:AddItem("Pedidos de Venda", cChavePedidos, "FOLDER6",,,,2)
+	EndIf
+
+	For nItem := 1 To Len(aPedidosVenda)
+		If aPedidosVenda[nItem,KD_PV_ID] == cId
+			If cPedidoAtual != aPedidosVenda[nItem,KD_PV_NUMERO]
+				cPedidoAtual := aPedidosVenda[nItem,KD_PV_NUMERO]
+				cNivel := Soma1(cNivel, 3)
+				cChavePedido := cNivel
+				If oTree:TreeSeek(cChavePedidos)
+					oTree:AddItem("Pedido: " + cPedidoAtual, ;
+						cChavePedido, "NOTE",,,,2)
+					aAdd(aRegistros, {cChavePedido, "SC5", ;
+						aPedidosVenda[nItem,KD_PV_RECNOSC5]})
+				EndIf
+			EndIf
+
+			lSemLote := SubStr(aPedidosVenda[nItem,KD_PV_PRODUTO],1,2) == "03" .And. ;
+				Empty(aPedidosVenda[nItem,KD_PV_LOTE])
+			cIcone := IIf(lSemLote, "BR_CANCEL", ;
+				IIf(aPedidosVenda[nItem,KD_PV_FATURADO] <= 0, "BR_VERDE", ;
+					IIf(aPedidosVenda[nItem,KD_PV_FATURADO] < ;
+						aPedidosVenda[nItem,KD_PV_QUANTIDADE], "BR_AMARELO", "BR_VERMELHO")))
+			cDestaque := IIf(lSemLote, ;
+				"  |  LINHA DE REFERÊNCIA", "")
+			cNivel := Soma1(cNivel, 3)
+			cChaveItem := cNivel
+			If oTree:TreeSeek(cChavePedido)
+				oTree:AddItem("Item: " + aPedidosVenda[nItem,KD_PV_ITEM] + ;
+					"  |  Produto: " + aPedidosVenda[nItem,KD_PV_PRODUTO] + " - " + ;
+					aPedidosVenda[nItem,KD_PV_DESCRICAO] + cDestaque, ;
+					cChaveItem, cIcone,,,,2)
+			EndIf
+
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Produto: " + aPedidosVenda[nItem,KD_PV_PRODUTO])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Descricao: " + aPedidosVenda[nItem,KD_PV_DESCRICAO])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Lote: " + aPedidosVenda[nItem,KD_PV_LOTE])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Quantidade: " + formataQuantidade(aPedidosVenda[nItem,KD_PV_QUANTIDADE]))
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Peso liquido: " + formataQuantidade(aPedidosVenda[nItem,KD_PV_PESOLIQ]))
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Peso bruto: " + formataQuantidade(aPedidosVenda[nItem,KD_PV_PESOBRU]))
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Pedido Cliente: " + aPedidosVenda[nItem,KD_PV_PEDCLIENTE])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Item Pedido Cliente: " + aPedidosVenda[nItem,KD_PV_ITEMCLIENTE])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveItem,;
+				"Faturado: " + formataQuantidade(aPedidosVenda[nItem,KD_PV_FATURADO]))
+		EndIf
+	Next
+Return cNivel
+
+/*/
+Adiciona as ordens de producao relacionadas aos pedidos do ID.
+/*/
+Static Function adicionaOrdensProducao(oTree, cNivel, cPai, cId)
+	Local cChaveOrdem  := "" as character
+	Local cChaveOrdens := "" as character
+	Local cOrdem       := "" as character
+	Local nOrdem       := 0  as numeric
+
+	If aScan(aOrdensProducao, {|aOrdem| aOrdem[KD_OP_ID] == cId}) == 0
+		Return cNivel
+	EndIf
+
+	cNivel := Soma1(cNivel, 3)
+	cChaveOrdens := cNivel
+	If oTree:TreeSeek(cPai)
+		oTree:AddItem("Ordens de Producao", cChaveOrdens, "FOLDER6",,,,2)
+	EndIf
+
+	For nOrdem := 1 To Len(aOrdensProducao)
+		If aOrdensProducao[nOrdem,KD_OP_ID] == cId
+			cOrdem := aOrdensProducao[nOrdem,KD_OP_NUMERO] + ;
+				aOrdensProducao[nOrdem,KD_OP_ITEM] + ;
+				aOrdensProducao[nOrdem,KD_OP_SEQUEN]
+			cNivel := Soma1(cNivel, 3)
+			cChaveOrdem := cNivel
+			If oTree:TreeSeek(cChaveOrdens)
+				oTree:AddItem("Ordem de Producao: " + cOrdem, ;
+					cChaveOrdem, "NOTE",,,,2)
+				aAdd(aRegistros, {cChaveOrdem, "SC2", ;
+					aOrdensProducao[nOrdem,KD_OP_RECNO]})
+			EndIf
+
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveOrdem,;
+				"Item Pedido: " + aOrdensProducao[nOrdem,KD_OP_ITEM])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveOrdem,;
+				"Produto: " + aOrdensProducao[nOrdem,KD_OP_PRODUTO])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveOrdem,;
+				"Descricao: " + aOrdensProducao[nOrdem,KD_OP_DESCRICAO])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveOrdem,;
+				"Quantidade: " + formataQuantidade(aOrdensProducao[nOrdem,KD_OP_QUANTIDADE]))
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveOrdem,;
+				"Unidade de Medida: " + aOrdensProducao[nOrdem,KD_OP_UM])
+		EndIf
+	Next
+Return cNivel
+
+/*/
+Adiciona os apontamentos encontrados na SZ3 ou SZ4 para cada OP.
+/*/
+Static Function adicionaApontamentosProducao(oTree, cNivel, cPai, cId)
+	Local cChaveApontamentos := "" as character
+	Local cChaveOrdem        := "" as character
+	Local cChaveRegistro     := "" as character
+	Local cOrdemAtual        := "" as character
+	Local nApontamento       := 0  as numeric
+
+	If aScan(aApontamentos, {|aApont| aApont[KD_AP_ID] == cId}) == 0
+		Return cNivel
+	EndIf
+
+	cNivel := Soma1(cNivel, 3)
+	cChaveApontamentos := cNivel
+	If oTree:TreeSeek(cPai)
+		oTree:AddItem("Apontamentos de Producao", ;
+			cChaveApontamentos, "FOLDER6",,,,2)
+	EndIf
+
+	For nApontamento := 1 To Len(aApontamentos)
+		If aApontamentos[nApontamento,KD_AP_ID] == cId
+			If cOrdemAtual != aApontamentos[nApontamento,KD_AP_ORDEM]
+				cOrdemAtual := aApontamentos[nApontamento,KD_AP_ORDEM]
+				cNivel := Soma1(cNivel, 3)
+				cChaveOrdem := cNivel
+				If oTree:TreeSeek(cChaveApontamentos)
+					oTree:AddItem("Ordem de Producao: " + cOrdemAtual, ;
+						cChaveOrdem, "FOLDER6",,,,2)
+				EndIf
+			EndIf
+
+			cNivel := Soma1(cNivel, 3)
+			cChaveRegistro := cNivel
+			If oTree:TreeSeek(cChaveOrdem)
+				oTree:AddItem("Apontamento " + ;
+					aApontamentos[nApontamento,KD_AP_ORIGEM] + "  |  " + ;
+					formataData(aApontamentos[nApontamento,KD_AP_DATA]) + " " + ;
+					aApontamentos[nApontamento,KD_AP_HORA], ;
+					cChaveRegistro, "NOTE",,,,2)
+			EndIf
+
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+				"Ordem de Producao: " + aApontamentos[nApontamento,KD_AP_ORDEM])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+				"Lote: " + aApontamentos[nApontamento,KD_AP_LOTE])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+				"Data: " + formataData(aApontamentos[nApontamento,KD_AP_DATA]))
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+				"Hora: " + aApontamentos[nApontamento,KD_AP_HORA])
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+				"Quantidade de Pecas: " + ;
+					formataQuantidade(aApontamentos[nApontamento,KD_AP_QTDPECA]))
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+				"Peso Bruto: " + ;
+					formataQuantidade(aApontamentos[nApontamento,KD_AP_PESOBRU]))
+			cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+				"Peso Liquido: " + ;
+					formataQuantidade(aApontamentos[nApontamento,KD_AP_PESOLIQ]))
+			If !Empty(aApontamentos[nApontamento,KD_AP_LOTEEMP])
+				cNivel := adicionaDetalhe(oTree,cNivel,cChaveRegistro,;
+					"Lote Empenho: " + aApontamentos[nApontamento,KD_AP_LOTEEMP])
+			EndIf
+		EndIf
+	Next
+Return cNivel
+
+/*/
+Adiciona as notas fiscais relacionadas ao produto e lote na arvore.
+/*/
+Static Function adicionaNotasProduto(oTree, cNivel, cPai, cProduto, cLote)
+	Local nNota := 0 as numeric
+
+	For nNota := 1 To Len(aNotasProduto)
+		If aNotasProduto[nNota,KD_NF_PRODUTO] == cProduto .And. ;
+			aNotasProduto[nNota,KD_NF_LOTE] == cLote .And. ;
+			aNotasProduto[nNota,KD_NF_TIPO] == "B"
+
+			cNivel := Soma1(cNivel, 3)
+			If oTree:TreeSeek(cPai)
+				oTree:AddItem("NF Cliente: " + descricaoNota(;
+					aNotasProduto[nNota,KD_NF_DOCUMENTO], aNotasProduto[nNota,KD_NF_SERIE]), ;
+					cNivel, "",,,,2)
+			EndIf
+		EndIf
+	Next
+Return cNivel
+
+/*/
+Totaliza saldo e disponivel por ID e, opcionalmente, armazem.
+/*/
+Static Function totalizaGrupo(cId, cArmazem)
+	Local aTotal  := {0, 0} as array
+	Local nLinha := 0      as numeric
+
+	For nLinha := 1 To Len(aDadosTela)
+		If aDadosTela[nLinha,KD_ID] == cId .And. ;
+			(Empty(cArmazem) .Or. aDadosTela[nLinha,KD_ARMAZEM] == cArmazem)
+			aTotal[1] += aDadosTela[nLinha,KD_SALDO]
+			aTotal[2] += aDadosTela[nLinha,KD_DISPONIVEL]
+		EndIf
+	Next
+Return aTotal
+
+/*/
+Calcula os indicadores apresentados no cabecalho.
+/*/
+Static Function calculaResumo()
+	Local aIds       := {} as array
+	Local aArmazens  := {} as array
+	Local aResumo    := {0,0,Len(aDadosTela),0,0} as array
+	Local cChaveArm  := "" as character
+	Local nLinha     := 0 as numeric
+
+	For nLinha := 1 To Len(aDadosTela)
+		If aScan(aIds, {|cId| cId == aDadosTela[nLinha,KD_ID]}) == 0
+			aAdd(aIds, aDadosTela[nLinha,KD_ID])
+		EndIf
+
+		cChaveArm := aDadosTela[nLinha,KD_ID] + "|" + aDadosTela[nLinha,KD_ARMAZEM]
+		If aScan(aArmazens, {|cArm| cArm == cChaveArm}) == 0
+			aAdd(aArmazens, cChaveArm)
+		EndIf
+
+		aResumo[4] += aDadosTela[nLinha,KD_SALDO]
+		aResumo[5] += aDadosTela[nLinha,KD_DISPONIVEL]
+	Next
+
+	aResumo[1] := Len(aIds)
+	aResumo[2] := Len(aArmazens)
+Return aResumo
+
+/*/
+Retorna a descricao compacta dos filtros aplicados.
+/*/
+Static Function descricaoFiltros()
+	Local cTexto := "Filtros: " as character
+
+	cTexto += IIf(Empty(cFiltroId),"","ID " + cFiltroId + "  ")
+	cTexto += IIf(Empty(cFiltroInspecao),"","Inspecao " + cFiltroInspecao + "  ")
+	cTexto += IIf(Empty(cFiltroOp),"","OP " + cFiltroOp + "  ")
+	cTexto += IIf(Empty(cFiltroNf),"","NF " + cFiltroNf + "  ")
+	cTexto += IIf(Empty(cFiltroCliente),"","Cliente " + cFiltroCliente + "/" + cFiltroLoja)
+Return cTexto
+
+/*/
+Abre o produto, a nota de entrada ou o pedido de venda selecionado.
+/*/
+Static Function visualizaRegistro()
+	Local nPosicao := aScan(aRegistros,;
+		{|aItem| aItem[KD_ACAO_CHAVE] == oArvore:GetCargo()}) as numeric
+	Local aArea    := FWGetArea() as array
+	Private aRotina := {} as array
+	Private cCadastro := "Kardex de lotes" as character
+
+	aAdd(aRotina, {"Pesquisar", "AxPesqui", 0, 1})
+	aAdd(aRotina, {"Visualizar", "A103NFiscal", 0, 2})
+
+	If nPosicao == 0
+		FWAlertInfo("Selecione uma linha de produto, nota fiscal, pedido de venda ou ordem de producao para visualizar.", "Kardex")
+		Return
+	EndIf
+
+	If aRegistros[nPosicao,KD_ACAO_ALIAS] == "SF1"
+		DbSelectArea("SF1")
+		SF1->(DbSetOrder(1))
+		SF1->(DbGoTo(aRegistros[nPosicao,KD_ACAO_RECNO]))
+		A103NFiscal("SF1",aRegistros[nPosicao,KD_ACAO_RECNO],2)
+	ElseIf aRegistros[nPosicao,KD_ACAO_ALIAS] == "SC5"
+		cCadastro := "Pedidos de Venda"
+		aRotina[2,2] := "A410Visual"
+		DbSelectArea("SC5")
+		SC5->(DbSetOrder(1))
+		SC5->(DbGoTo(aRegistros[nPosicao,KD_ACAO_RECNO]))
+		A410Visual("SC5",aRegistros[nPosicao,KD_ACAO_RECNO],2)
+	ElseIf aRegistros[nPosicao,KD_ACAO_ALIAS] == "SC2"
+		cCadastro := "Ordens de Producao"
+		aRotina[2,2] := "A650View"
+		DbSelectArea("SC2")
+		SC2->(DbGoTo(aRegistros[nPosicao,KD_ACAO_RECNO]))
+		A650View("SC2",aRegistros[nPosicao,KD_ACAO_RECNO],2)
+	Else
+		DbSelectArea("SB8")
+		SB8->(DbGoTo(aRegistros[nPosicao,KD_ACAO_RECNO]))
+		AxVisual("SB8",aRegistros[nPosicao,KD_ACAO_RECNO],2)
+	EndIf
+
+	FWRestArea(aArea)
+Return
+
+/*/
+Abre o dialogo padrao de impressao.
+/*/
+Static Function imprimeSaldos()
+	defineRelatorio()
+	oRelatorio:PrintDialog()
+Return
+
+/*/
+Define as colunas do TReport.
+/*/
+Static Function defineRelatorio()
+	Local oSecao := Nil as object
+
+	cAliasRelatorio := GetNextAlias()
+	oRelatorio := TReport():New("CUSTOMKARDEX","Kardex - Saldo por lote",,;
+		{|oReport| imprimeRelatorio(oReport)})
+	oRelatorio:SetLandscape()
+	oRelatorio:SetTotalInLine(.F.)
+
+	oSecao := TRSection():New(oRelatorio,"Saldos por lote",{cAliasRelatorio})
+	oSecao:SetTotalInLine(.F.)
+	oSecao:SetAutoSize(.T.)
+
+	TRCell():New(oSecao,"B8_LOTECTL",,"ID",         "@!",                 14,,{|| (cAliasRelatorio)->B8_LOTECTL})
+	TRCell():New(oSecao,"B8_LOTEFOR",,"Inspecao",  "@!",                 12,,{|| (cAliasRelatorio)->B8_LOTEFOR})
+	TRCell():New(oSecao,"B8_LOCAL",  ,"Armazem",   "@!",                  7,,{|| (cAliasRelatorio)->B8_LOCAL})
+	TRCell():New(oSecao,"B8_PRODUTO",,"Produto",   "@!",                 15,,{|| (cAliasRelatorio)->B8_PRODUTO})
+	TRCell():New(oSecao,"B1_DESC",    ,"Descricao", "@!",                 30,,{|| (cAliasRelatorio)->B1_DESC})
+	TRCell():New(oSecao,"SALDO",      ,"Saldo",     "@E 999,999,999.9999",18,,{|| (cAliasRelatorio)->SALDO})
+	TRCell():New(oSecao,"EMPENHO",    ,"Empenho",   "@E 999,999,999.9999",18,,{|| (cAliasRelatorio)->EMPENHO})
+	TRCell():New(oSecao,"DISPONIVEL", ,"Disponivel","@E 999,999,999.9999",18,,{|| (cAliasRelatorio)->DISPONIVEL})
+	TRCell():New(oSecao,"B8_DTVALID", ,"Validade",  "@D",                 10,,{|| StoD((cAliasRelatorio)->B8_DTVALID)})
+	TRCell():New(oSecao,"B8_DOC",     ,"NF",        "@!",                 10,,{|| (cAliasRelatorio)->B8_DOC})
+Return
+
+/*/
+Imprime os registros da consulta.
+/*/
+Static Function imprimeRelatorio(oReport)
+	MPSysOpenQuery(montaQuerySaldo(),cAliasRelatorio)
+	DbSelectArea(cAliasRelatorio)
+	(cAliasRelatorio)->(DbGoTop())
+
+	oReport:SetMeter((cAliasRelatorio)->(RecCount()))
+	oReport:Section(1):Init()
+
+	While (cAliasRelatorio)->(!EoF()) .And. !oReport:Cancel()
+		oReport:IncMeter()
+		oReport:Section(1):PrintLine()
+		(cAliasRelatorio)->(DbSkip())
+	EndDo
+
+	oReport:Section(1):Finish()
+	(cAliasRelatorio)->(DbCloseArea())
+Return
+
+/*/
+Consulta da SB8. B8_QACLASS nao e exibido nem descontado.
+/*/
+Static Function montaQuerySaldo()
+	Local cQuery := "" as character
+
+	cQuery += " SELECT " + CRLF
+	cQuery += "     MIN(SB8.R_E_C_N_O_) AS RECNO_SB8 " + CRLF
+	cQuery += "    ,SB8.B8_LOTECTL " + CRLF
+	cQuery += "    ,SB8.B8_LOTEFOR " + CRLF
+	cQuery += "    ,SB8.B8_LOCAL " + CRLF
+	cQuery += "    ,SB8.B8_PRODUTO " + CRLF
+	cQuery += "    ,SB1.B1_DESC " + CRLF
+	cQuery += "    ,SB8.B8_DTVALID " + CRLF
+	cQuery += "    ,SB8.B8_DOC " + CRLF
+	cQuery += "    ,SB8.B8_SERIE " + CRLF
+	cQuery += "    ,SB8.B8_CLIFOR " + CRLF
+	cQuery += "    ,SB8.B8_LOJA " + CRLF
+	cQuery += "    ,SUM(SB8.B8_QTDORI) AS QTD_ORIGINAL " + CRLF
+	cQuery += "    ,SUM(SB8.B8_SALDO) AS SALDO " + CRLF
+	cQuery += "    ,SUM(SB8.B8_EMPENHO) AS EMPENHO " + CRLF
+	cQuery += "    ,SUM(SB8.B8_SALDO) - SUM(SB8.B8_EMPENHO) AS DISPONIVEL " + CRLF
+	cQuery += " FROM " + RetSQLName("SB8") + " SB8 " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SB1") + " SB1 " + CRLF
+	cQuery += "    ON SB1.B1_FILIAL = " + ValToSql(FWxFilial("SB1")) + CRLF
+	cQuery += "   AND SB1.B1_COD = SB8.B8_PRODUTO " + CRLF
+	cQuery += "   AND SB1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SB8.B8_FILIAL = " + ValToSql(FWxFilial("SB8")) + CRLF
+	cQuery += "   AND SB8.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "   AND SB8.B8_LOTECTL <> ' ' " + CRLF
+
+	cQuery := adicionaFiltrosSaldo(cQuery, "SB8")
+
+	cQuery += " GROUP BY SB8.B8_LOTECTL, SB8.B8_LOTEFOR, SB8.B8_LOCAL " + CRLF
+	cQuery += "    ,SB8.B8_PRODUTO, SB1.B1_DESC " + CRLF
+	cQuery += "    ,SB8.B8_DTVALID, SB8.B8_DOC, SB8.B8_SERIE " + CRLF
+	cQuery += "    ,SB8.B8_CLIFOR, SB8.B8_LOJA " + CRLF
+	cQuery += " ORDER BY SB8.B8_LOTECTL, SB8.B8_LOCAL, SB8.B8_PRODUTO " + CRLF
+Return ChangeQuery(cQuery)
+
+/*/
+Carrega o cliente de cada ID, priorizando a localizacao da SBF.
+/*/
+Static Function carregaClientesId()
+	Local aCliente       := {} as array
+	Local aIdsProcessados := {} as array
+	Local cId            := "" as character
+	Local nLinha         := 0  as numeric
+
+	aClientesId := {}
+	For nLinha := 1 To Len(aDadosTela)
+		cId := aDadosTela[nLinha,KD_ID]
+		If aScan(aIdsProcessados, {|cItem| cItem == cId}) == 0
+			aCliente := buscaClienteQuery(montaQueryClienteSbf(cId))
+			If Len(aCliente) == 0
+				aCliente := buscaClienteQuery(montaQueryClienteSc5(cId))
+			EndIf
+
+			If Len(aCliente) > 0
+				aAdd(aClientesId, {cId, aCliente[1], aCliente[2]})
+			EndIf
+			aAdd(aIdsProcessados, cId)
+		EndIf
+	Next
+Return
+
+/*/
+Consulta o cliente pelo endereco/localizacao vinculado ao lote na SBF.
+/*/
+Static Function montaQueryClienteSbf(cId)
+	Local cQuery := "" as character
+
+	cQuery += " SELECT DISTINCT SA1.A1_NOME, SA1.A1_CGC " + CRLF
+	cQuery += " FROM " + RetSQLName("SBF") + " SBF " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SA1") + " SA1 " + CRLF
+	cQuery += "    ON SA1.A1_FILIAL = " + ValToSql(FWxFilial("SA1")) + CRLF
+	cQuery += "   AND TRIM(SA1.A1_CGC) = TRIM(SBF.BF_LOCALIZ) " + CRLF
+	cQuery += "   AND SA1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SBF.BF_FILIAL = " + ValToSql(FWxFilial("SBF")) + CRLF
+	cQuery += "   AND SBF.BF_LOTECTL = " + ValToSql(cId) + CRLF
+	cQuery += "   AND SBF.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " ORDER BY SA1.A1_NOME, SA1.A1_CGC " + CRLF
+Return ChangeQuery(cQuery)
+
+/*/
+Consulta o cliente pelo pedido quando nao houver localizacao ativa na SBF.
+/*/
+Static Function montaQueryClienteSc5(cId)
+	Local cQuery := "" as character
+
+	cQuery += " SELECT DISTINCT SA1.A1_NOME, SA1.A1_CGC " + CRLF
+	cQuery += " FROM " + RetSQLName("SC5") + " SC5 " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SA1") + " SA1 " + CRLF
+	cQuery += "    ON SA1.A1_FILIAL = " + ValToSql(FWxFilial("SA1")) + CRLF
+	cQuery += "   AND SA1.A1_COD = SC5.C5_CLIENTE " + CRLF
+	cQuery += "   AND SA1.A1_LOJA = SC5.C5_LOJACLI " + CRLF
+	cQuery += "   AND SA1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SC5.C5_FILIAL = " + ValToSql(FWxFilial("SC5")) + CRLF
+	cQuery += "   AND SC5.C5_ZLOTCTL = " + ValToSql(cId) + CRLF
+	cQuery += "   AND SC5.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " ORDER BY SA1.A1_NOME, SA1.A1_CGC " + CRLF
+Return ChangeQuery(cQuery)
+
+/*/
+Executa uma consulta de cliente e retorna somente o primeiro encontrado.
+/*/
+Static Function buscaClienteQuery(cQuery)
+	Local aCliente := {}             as array
+	Local cAlias   := GetNextAlias() as character
+
+	MPSysOpenQuery(cQuery, cAlias)
+	DbSelectArea(cAlias)
+	(cAlias)->(DbGoTop())
+
+	If (cAlias)->(!EoF())
+		aCliente := {AllTrim((cAlias)->A1_NOME), AllTrim((cAlias)->A1_CGC)}
+	EndIf
+
+	(cAlias)->(DbCloseArea())
+Return aCliente
+
+/*/
+Consulta os itens dos pedidos de venda vinculados aos IDs retornados.
+/*/
+Static Function montaQueryPedidosVenda()
+	Local cQuery := "" as character
+
+	cQuery += " SELECT " + CRLF
+	cQuery += "        SC5.C5_ZLOTCTL " + CRLF
+	cQuery += "       ,SC5.R_E_C_N_O_ AS RECNO_SC5 " + CRLF
+	cQuery += "       ,SC6.C6_NUM " + CRLF
+	cQuery += "       ,SC6.C6_ITEM " + CRLF
+	cQuery += "       ,SC6.C6_PRODUTO " + CRLF
+	cQuery += "       ,SB1.B1_DESC " + CRLF
+	cQuery += "       ,SC6.C6_LOTECTL " + CRLF
+	cQuery += "       ,SC6.C6_QTDVEN AS QUANTIDADE " + CRLF
+	cQuery += "       ,SC6.C6_ZPESO " + CRLF
+	cQuery += "       ,SC6.C6_ZPESOBT " + CRLF
+	cQuery += "       ,SC6.C6_NUMPCOM " + CRLF
+	cQuery += "       ,SC6.C6_ITEMPC " + CRLF
+	cQuery += "       ,SC6.C6_QTDENT AS FATURADO " + CRLF
+	cQuery += " FROM " + RetSQLName("SC5") + " SC5 " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SC6") + " SC6 " + CRLF
+	cQuery += "    ON SC6.C6_FILIAL = " + ValToSql(FWxFilial("SC6")) + CRLF
+	cQuery += "   AND SC6.C6_NUM = SC5.C5_NUM " + CRLF
+	cQuery += "   AND SC6.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SB1") + " SB1 " + CRLF
+	cQuery += "    ON SB1.B1_FILIAL = " + ValToSql(FWxFilial("SB1")) + CRLF
+	cQuery += "   AND SB1.B1_COD = SC6.C6_PRODUTO " + CRLF
+	cQuery += "   AND SB1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SC5.C5_FILIAL = " + ValToSql(FWxFilial("SC5")) + CRLF
+	cQuery += "   AND SC5.C5_ZLOTCTL <> ' ' " + CRLF
+	cQuery += "   AND SC5.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "   AND EXISTS (SELECT 1 FROM " + RetSQLName("SB8") + " SB8 " + CRLF
+	cQuery += "       WHERE SB8.B8_FILIAL = " + ValToSql(FWxFilial("SB8")) + CRLF
+	cQuery += "         AND SB8.B8_LOTECTL = SC5.C5_ZLOTCTL " + CRLF
+	cQuery += "         AND SB8.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery := adicionaFiltrosSaldo(cQuery, "SB8")
+	cQuery += "   ) " + CRLF
+	cQuery += " ORDER BY SC6.C6_NUM, SC6.C6_ITEM " + CRLF
+Return ChangeQuery(cQuery)
+
+/*/
+Carrega os itens dos pedidos de venda para montagem da arvore.
+/*/
+Static Function carregaPedidosVenda()
+	Local cAlias := GetNextAlias() as character
+
+	aPedidosVenda := {}
+	MPSysOpenQuery(montaQueryPedidosVenda(), cAlias)
+	DbSelectArea(cAlias)
+	(cAlias)->(DbGoTop())
+
+	While (cAlias)->(!EoF())
+		aAdd(aPedidosVenda, {;
+			AllTrim((cAlias)->C5_ZLOTCTL),;
+			AllTrim((cAlias)->C6_NUM),;
+			AllTrim((cAlias)->C6_ITEM),;
+			AllTrim((cAlias)->C6_PRODUTO),;
+			AllTrim((cAlias)->B1_DESC),;
+			AllTrim((cAlias)->C6_LOTECTL),;
+			(cAlias)->QUANTIDADE,;
+			(cAlias)->C6_ZPESO,;
+			(cAlias)->C6_ZPESOBT,;
+			AllTrim((cAlias)->C6_NUMPCOM),;
+			AllTrim((cAlias)->C6_ITEMPC),;
+			(cAlias)->FATURADO,;
+			(cAlias)->RECNO_SC5})
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+Return
+
+/*/
+Consulta as ordens de producao ligadas aos pedidos dos IDs retornados.
+/*/
+Static Function montaQueryOrdensProducao()
+	Local cQuery := "" as character
+
+	cQuery += " SELECT " + CRLF
+	cQuery += "        SC5.C5_ZLOTCTL " + CRLF
+	cQuery += "       ,SC2.R_E_C_N_O_ AS RECNO_SC2 " + CRLF
+	cQuery += "       ,SC2.C2_NUM " + CRLF
+	cQuery += "       ,SC2.C2_ITEM " + CRLF
+	cQuery += "       ,SC2.C2_SEQUEN " + CRLF
+	cQuery += "       ,SC2.C2_PRODUTO " + CRLF
+	cQuery += "       ,SB1.B1_DESC " + CRLF
+	cQuery += "       ,SC2.C2_QUANT " + CRLF
+	cQuery += "       ,SC2.C2_UM " + CRLF
+	cQuery += " FROM " + RetSQLName("SC5") + " SC5 " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SC2") + " SC2 " + CRLF
+	cQuery += "    ON SC2.C2_FILIAL = " + ValToSql(FWxFilial("SC2")) + CRLF
+	cQuery += "   AND SC2.C2_NUM = SC5.C5_NUM " + CRLF
+	cQuery += "   AND SC2.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SB1") + " SB1 " + CRLF
+	cQuery += "    ON SB1.B1_FILIAL = " + ValToSql(FWxFilial("SB1")) + CRLF
+	cQuery += "   AND SB1.B1_COD = SC2.C2_PRODUTO " + CRLF
+	cQuery += "   AND SB1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SC5.C5_FILIAL = " + ValToSql(FWxFilial("SC5")) + CRLF
+	cQuery += "   AND SC5.C5_ZLOTCTL <> ' ' " + CRLF
+	cQuery += "   AND SC5.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "   AND EXISTS (SELECT 1 FROM " + RetSQLName("SB8") + " SB8 " + CRLF
+	cQuery += "       WHERE SB8.B8_FILIAL = " + ValToSql(FWxFilial("SB8")) + CRLF
+	cQuery += "         AND SB8.B8_LOTECTL = SC5.C5_ZLOTCTL " + CRLF
+	cQuery += "         AND SB8.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery := adicionaFiltrosSaldo(cQuery, "SB8")
+	cQuery += "   ) " + CRLF
+	cQuery += " ORDER BY SC2.C2_NUM, SC2.C2_ITEM, SC2.C2_SEQUEN DESC " + CRLF
+Return ChangeQuery(cQuery)
+
+/*/
+Carrega as ordens de producao para montagem da arvore.
+/*/
+Static Function carregaOrdensProducao()
+	Local cAlias := GetNextAlias() as character
+
+	aOrdensProducao := {}
+	MPSysOpenQuery(montaQueryOrdensProducao(), cAlias)
+	DbSelectArea(cAlias)
+	(cAlias)->(DbGoTop())
+
+	While (cAlias)->(!EoF())
+		aAdd(aOrdensProducao, {;
+			AllTrim((cAlias)->C5_ZLOTCTL),;
+			(cAlias)->RECNO_SC2,;
+			AllTrim((cAlias)->C2_NUM),;
+			AllTrim((cAlias)->C2_ITEM),;
+			AllTrim((cAlias)->C2_SEQUEN),;
+			AllTrim((cAlias)->C2_PRODUTO),;
+			AllTrim((cAlias)->B1_DESC),;
+			(cAlias)->C2_QUANT,;
+			AllTrim((cAlias)->C2_UM)})
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+Return
+
+/*/
+Consulta apontamentos SZ3 e SZ4 vinculados as ordens de producao.
+/*/
+Static Function montaQueryApontamentosProducao()
+	Local cQuery := "" as character
+
+	cQuery += " SELECT " + CRLF
+	cQuery += "        SC5.C5_ZLOTCTL AS ID_LOTE " + CRLF
+	cQuery += "       ,SC2.C2_NUM " + CRLF
+	cQuery += "       ,SC2.C2_ITEM " + CRLF
+	cQuery += "       ,SC2.C2_SEQUEN " + CRLF
+	cQuery += "       ,SZ3.Z3_OP AS ORDEM_PRODUCAO " + CRLF
+	cQuery += "       ,SZ3.Z3_LOTECTL AS LOTE " + CRLF
+	cQuery += "       ,SZ3.Z3_DATA AS DATA_APONT " + CRLF
+	cQuery += "       ,SZ3.Z3_HORARIO AS HORA_APONT " + CRLF
+	cQuery += "       ,SZ3.Z3_QTDPECA AS QTD_PECA " + CRLF
+	cQuery += "       ,SZ3.Z3_PESOBRU AS PESO_BRUTO " + CRLF
+	cQuery += "       ,SZ3.Z3_PESOLIQ AS PESO_LIQUIDO " + CRLF
+	cQuery += "       ,SZ3.Z3_LOTEEMP AS LOTE_EMPENHO " + CRLF
+	cQuery += "       ,'SZ3' AS ORIGEM " + CRLF
+	cQuery += " FROM " + RetSQLName("SC5") + " SC5 " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SC2") + " SC2 " + CRLF
+	cQuery += "    ON SC2.C2_FILIAL = " + ValToSql(FWxFilial("SC2")) + CRLF
+	cQuery += "   AND SC2.C2_NUM = SC5.C5_NUM " + CRLF
+	cQuery += "   AND SC2.C2_SEQUEN IN ('001','002') " + CRLF
+	cQuery += "   AND SC2.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SZ3") + " SZ3 " + CRLF
+	cQuery += "    ON SZ3.Z3_FILIAL = " + ValToSql(FWxFilial("SZ3")) + CRLF
+	cQuery += "   AND SZ3.Z3_OP = SC2.C2_NUM || SC2.C2_ITEM || SC2.C2_SEQUEN " + CRLF
+	cQuery += "   AND SZ3.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SC5.C5_FILIAL = " + ValToSql(FWxFilial("SC5")) + CRLF
+	cQuery += "   AND SC5.C5_ZLOTCTL <> ' ' " + CRLF
+	cQuery += "   AND SC5.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "   AND EXISTS (SELECT 1 FROM " + RetSQLName("SB8") + " SB8 " + CRLF
+	cQuery += "       WHERE SB8.B8_FILIAL = " + ValToSql(FWxFilial("SB8")) + CRLF
+	cQuery += "         AND SB8.B8_LOTECTL = SC5.C5_ZLOTCTL " + CRLF
+	cQuery += "         AND SB8.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery := adicionaFiltrosSaldo(cQuery, "SB8")
+	cQuery += "   ) " + CRLF
+	cQuery += " UNION ALL " + CRLF
+	cQuery += " SELECT " + CRLF
+	cQuery += "        SC5.C5_ZLOTCTL AS ID_LOTE " + CRLF
+	cQuery += "       ,SC2.C2_NUM " + CRLF
+	cQuery += "       ,SC2.C2_ITEM " + CRLF
+	cQuery += "       ,SC2.C2_SEQUEN " + CRLF
+	cQuery += "       ,SZ4.Z4_OP AS ORDEM_PRODUCAO " + CRLF
+	cQuery += "       ,SZ4.Z4_LOTECTL AS LOTE " + CRLF
+	cQuery += "       ,SZ4.Z4_DATA AS DATA_APONT " + CRLF
+	cQuery += "       ,SZ4.Z4_HORARIO AS HORA_APONT " + CRLF
+	cQuery += "       ,SZ4.Z4_QTDPECA AS QTD_PECA " + CRLF
+	cQuery += "       ,SZ4.Z4_PESOBRU AS PESO_BRUTO " + CRLF
+	cQuery += "       ,SZ4.Z4_PESOLIQ AS PESO_LIQUIDO " + CRLF
+	cQuery += "       ,'' AS LOTE_EMPENHO " + CRLF
+	cQuery += "       ,'SZ4' AS ORIGEM " + CRLF
+	cQuery += " FROM " + RetSQLName("SC5") + " SC5 " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SC2") + " SC2 " + CRLF
+	cQuery += "    ON SC2.C2_FILIAL = " + ValToSql(FWxFilial("SC2")) + CRLF
+	cQuery += "   AND SC2.C2_NUM = SC5.C5_NUM " + CRLF
+	cQuery += "   AND SC2.C2_SEQUEN IN ('001','002') " + CRLF
+	cQuery += "   AND SC2.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SZ4") + " SZ4 " + CRLF
+	cQuery += "    ON SZ4.Z4_FILIAL = " + ValToSql(FWxFilial("SZ4")) + CRLF
+	cQuery += "   AND SZ4.Z4_OP = SC2.C2_NUM || SC2.C2_ITEM || SC2.C2_SEQUEN " + CRLF
+	cQuery += "   AND SZ4.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SC5.C5_FILIAL = " + ValToSql(FWxFilial("SC5")) + CRLF
+	cQuery += "   AND SC5.C5_ZLOTCTL <> ' ' " + CRLF
+	cQuery += "   AND SC5.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "   AND EXISTS (SELECT 1 FROM " + RetSQLName("SB8") + " SB8 " + CRLF
+	cQuery += "       WHERE SB8.B8_FILIAL = " + ValToSql(FWxFilial("SB8")) + CRLF
+	cQuery += "         AND SB8.B8_LOTECTL = SC5.C5_ZLOTCTL " + CRLF
+	cQuery += "         AND SB8.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery := adicionaFiltrosSaldo(cQuery, "SB8")
+	cQuery += "   ) " + CRLF
+	cQuery += " ORDER BY C2_NUM, C2_ITEM, C2_SEQUEN DESC " + CRLF
+	cQuery += "    ,ORDEM_PRODUCAO, DATA_APONT, HORA_APONT " + CRLF
+Return ChangeQuery(cQuery)
+
+/*/
+Carrega os apontamentos de producao para montagem da arvore.
+/*/
+Static Function carregaApontamentosProducao()
+	Local cAlias := GetNextAlias() as character
+
+	aApontamentos := {}
+	MPSysOpenQuery(montaQueryApontamentosProducao(), cAlias)
+	DbSelectArea(cAlias)
+	(cAlias)->(DbGoTop())
+
+	While (cAlias)->(!EoF())
+		aAdd(aApontamentos, {;
+			AllTrim((cAlias)->ID_LOTE),;
+			AllTrim((cAlias)->C2_NUM),;
+			AllTrim((cAlias)->C2_ITEM),;
+			AllTrim((cAlias)->C2_SEQUEN),;
+			AllTrim((cAlias)->ORDEM_PRODUCAO),;
+			AllTrim((cAlias)->LOTE),;
+			(cAlias)->DATA_APONT,;
+			AllTrim((cAlias)->HORA_APONT),;
+			(cAlias)->QTD_PECA,;
+			(cAlias)->PESO_BRUTO,;
+			(cAlias)->PESO_LIQUIDO,;
+			AllTrim((cAlias)->LOTE_EMPENHO),;
+			AllTrim((cAlias)->ORIGEM)})
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+Return
+
+/*/
+Consulta notas tipo N e B vinculadas aos lotes retornados no saldo.
+/*/
+Static Function montaQueryNotasProduto()
+	Local cQuery := "" as character
+
+	cQuery += " SELECT DISTINCT " + CRLF
+	cQuery += "        SD1.D1_COD " + CRLF
+	cQuery += "       ,SD1.D1_LOTECTL " + CRLF
+	cQuery += "       ,SD1.D1_TIPO " + CRLF
+	cQuery += "       ,SD1.D1_DOC " + CRLF
+	cQuery += "       ,SD1.D1_SERIE " + CRLF
+	cQuery += "       ,SF1.R_E_C_N_O_ AS RECNO_SF1 " + CRLF
+	cQuery += " FROM " + RetSQLName("SD1") + " SD1 " + CRLF
+	cQuery += " INNER JOIN " + RetSQLName("SF1") + " SF1 " + CRLF
+	cQuery += "    ON SF1.F1_FILIAL = " + ValToSql(FWxFilial("SF1")) + CRLF
+	cQuery += "   AND SF1.F1_DOC = SD1.D1_DOC " + CRLF
+	cQuery += "   AND SF1.F1_SERIE = SD1.D1_SERIE " + CRLF
+	cQuery += "   AND SF1.F1_FORNECE = SD1.D1_FORNECE " + CRLF
+	cQuery += "   AND SF1.F1_LOJA = SD1.D1_LOJA " + CRLF
+	cQuery += "   AND SF1.F1_TIPO = SD1.D1_TIPO " + CRLF
+	cQuery += "   AND SF1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += " WHERE SD1.D1_FILIAL = " + ValToSql(FWxFilial("SD1")) + CRLF
+	cQuery += "   AND SD1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "   AND SD1.D1_TIPO IN ('N','B') " + CRLF
+	cQuery += "   AND EXISTS (SELECT 1 FROM " + RetSQLName("SB8") + " SB8 " + CRLF
+	cQuery += "       INNER JOIN " + RetSQLName("SB1") + " SB1 " + CRLF
+	cQuery += "           ON SB1.B1_FILIAL = " + ValToSql(FWxFilial("SB1")) + CRLF
+	cQuery += "          AND SB1.B1_COD = SB8.B8_PRODUTO " + CRLF
+	cQuery += "          AND SB1.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "       WHERE SB8.B8_FILIAL = " + ValToSql(FWxFilial("SB8")) + CRLF
+	cQuery += "         AND SB8.D_E_L_E_T_ = ' ' " + CRLF
+	cQuery += "         AND SB8.B8_LOTECTL <> ' ' " + CRLF
+	cQuery += "         AND SB8.B8_PRODUTO = SD1.D1_COD " + CRLF
+	cQuery += "         AND SB8.B8_LOTECTL = SD1.D1_LOTECTL " + CRLF
+	cQuery := adicionaFiltrosSaldo(cQuery, "SB8")
+	cQuery += "   ) " + CRLF
+	cQuery += " ORDER BY SD1.D1_COD, SD1.D1_LOTECTL, SD1.D1_TIPO, SD1.D1_DOC, SD1.D1_SERIE " + CRLF
+Return ChangeQuery(cQuery)
+
+/*/
+Carrega as notas fiscais de entrada para os produtos e lotes consultados.
+/*/
+Static Function carregaNotasProduto()
+	Local cAlias := GetNextAlias() as character
+
+	aNotasProduto := {}
+	MPSysOpenQuery(montaQueryNotasProduto(), cAlias)
+	DbSelectArea(cAlias)
+	(cAlias)->(DbGoTop())
+
+	While (cAlias)->(!EoF())
+		aAdd(aNotasProduto, {;
+			AllTrim((cAlias)->D1_COD),;
+			AllTrim((cAlias)->D1_LOTECTL),;
+			AllTrim((cAlias)->D1_TIPO),;
+			AllTrim((cAlias)->D1_DOC),;
+			AllTrim((cAlias)->D1_SERIE),;
+			(cAlias)->RECNO_SF1})
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+Return
+
+/*/
+Aplica os filtros da consulta de saldo sobre um alias da SB8.
+/*/
+Static Function adicionaFiltrosSaldo(cQuery, cAlias)
+	If !Empty(cFiltroId)
+		cQuery += " AND " + cAlias + ".B8_LOTECTL = " + ValToSql(cFiltroId) + CRLF
+	EndIf
+	If !Empty(cFiltroInspecao)
+		cQuery += " AND " + cAlias + ".B8_LOTEFOR = " + ValToSql(cFiltroInspecao) + CRLF
+	EndIf
+	If !Empty(cFiltroOp)
+		cQuery += " AND EXISTS (SELECT 1 FROM " + RetSQLName("SD4") + " SD4 " + CRLF
+		cQuery += "     WHERE SD4.D4_FILIAL = " + ValToSql(FWxFilial("SD4")) + CRLF
+		cQuery += "       AND SD4.D4_OP = " + ValToSql(cFiltroOp) + CRLF
+		cQuery += "       AND SD4.D4_LOTECTL = " + cAlias + ".B8_LOTECTL " + CRLF
+		cQuery += "       AND SD4.D_E_L_E_T_ = ' ') " + CRLF
+	EndIf
+	If !Empty(cFiltroNf)
+		cQuery += " AND EXISTS (SELECT 1 FROM " + RetSQLName("SD1") + " SD1_FILTRO " + CRLF
+		cQuery += "     WHERE SD1_FILTRO.D1_FILIAL = " + ValToSql(FWxFilial("SD1")) + CRLF
+		cQuery += "       AND SD1_FILTRO.D1_DOC = " + ValToSql(cFiltroNf) + CRLF
+		cQuery += "       AND SD1_FILTRO.D1_LOTECTL = " + cAlias + ".B8_LOTECTL " + CRLF
+		cQuery += "       AND SD1_FILTRO.D_E_L_E_T_ = ' ') " + CRLF
+	EndIf
+	If !Empty(cFiltroCliente)
+		cQuery += " AND " + cAlias + ".B8_CLIFOR = " + ValToSql(cFiltroCliente) + CRLF
+	EndIf
+	If !Empty(cFiltroLoja)
+		cQuery += " AND " + cAlias + ".B8_LOJA = " + ValToSql(cFiltroLoja) + CRLF
+	EndIf
+Return cQuery
+
+/*/
+Monta o numero da nota fiscal com sua serie.
+/*/
+Static Function descricaoNota(cDocumento, cSerie)
+Return AllTrim(cDocumento) + IIf(Empty(cSerie), "", "/" + AllTrim(cSerie))
+
+/*/
+Formata quantidades para exibicao.
+/*/
+Static Function formataQuantidade(nQuantidade)
+Return AllTrim(Transform(nQuantidade,"@E 999,999,999.9999"))
+
+/*/
+Formata datas SQL AAAAMMDD.
+/*/
+Static Function formataData(cData)
+Return IIf(Empty(cData),"",DtoC(StoD(cData)))
+
